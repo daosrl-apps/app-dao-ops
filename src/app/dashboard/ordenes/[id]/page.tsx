@@ -138,37 +138,53 @@ export default async function OrdenDetailPage({
           </div>
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+            {ot.piezasPorPercha != null && (
+              <ParamBox
+                label="Piezas por percha"
+                value={formatPiezasPorPercha(ot.piezasPorPercha)}
+              />
+            )}
             <ParamBox
               label="Piezas por vuelta"
               value={
-                ot.articulo.piezasPorVuelta != null
-                  ? `${fmtNum(ot.articulo.piezasPorVuelta)} pzs`
-                  : "—"
+                ot.piezasPorPercha != null
+                  ? `${fmtNum(200 * ot.piezasPorPercha)} pzs`
+                  : ot.articulo.piezasPorVuelta != null
+                    ? `${fmtNum(ot.articulo.piezasPorVuelta)} pzs`
+                    : "—"
               }
             />
             <ParamBox
               label="Velocidad de la línea"
               value={
-                ot.articulo.velLineaMtsMin != null
-                  ? `${fmtNum(ot.articulo.velLineaMtsMin)} m/min`
-                  : "—"
+                ot.velocidadLavado != null
+                  ? `${fmtNum(ot.velocidadLavado)} m/min`
+                  : ot.articulo.velLineaMtsMin != null
+                    ? `${fmtNum(ot.articulo.velLineaMtsMin)} m/min`
+                    : "—"
               }
             />
             <ParamBox
               label="Piezas por hora"
               value={
-                ot.articulo.piezasPorHora != null
-                  ? `${fmtNum(ot.articulo.piezasPorHora, 1)} pzs/h`
-                  : "—"
+                ot.piezasPorPercha != null && ot.velocidadLavado != null
+                  ? `${fmtNum((200 * ot.piezasPorPercha * ot.velocidadLavado * 60) / 84, 1)} pzs/h`
+                  : ot.articulo.piezasPorHora != null
+                    ? `${fmtNum(ot.articulo.piezasPorHora, 1)} pzs/h`
+                    : "—"
               }
             />
-            {ot.articulo.perchas != null && (
+            {ot.piezasPorPercha == null && ot.articulo.perchas != null && (
               <ParamBox label="Perchas" value={fmtNum(ot.articulo.perchas)} />
             )}
-            {ot.articulo.tiempoVueltaMin != null && (
+            {(ot.velocidadLavado != null || ot.articulo.tiempoVueltaMin != null) && (
               <ParamBox
                 label="Tiempo por vuelta"
-                value={`${fmtNum(ot.articulo.tiempoVueltaMin)} min`}
+                value={`${fmtNum(
+                  ot.velocidadLavado != null
+                    ? 84 / ot.velocidadLavado
+                    : ot.articulo.tiempoVueltaMin!,
+                )} min`}
               />
             )}
             <ParamBox label="Color" value={ot.color || "—"} />

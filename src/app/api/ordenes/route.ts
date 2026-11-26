@@ -41,6 +41,8 @@ import {
   ceilAMinuto,
   GAP_BASE_SEG,
   CAMBIO_COLOR_SEG,
+  LARGO_LAVADO_M,
+  PERCHAS_LAVADO,
   minimoInicio,
   type ItemCalculable,
 } from "@/lib/schedule";
@@ -48,13 +50,17 @@ import { obtenerTurnos, evaluarOrdenContraTurno } from "@/lib/turnos";
 import { registrarAuditoria } from "@/lib/auditoria";
 
 const Body = z.object({
-  articuloId: z.string().min(1),
+  articuloId: z.string().optional(),
+  esEventual: z.boolean().optional(),
+  clienteId: z.string().nullable().optional(),
+  clienteNombre: z.string().trim().max(120).nullable().optional(),
+  descripcionEventual: z.string().trim().max(200).nullable().optional(),
   tipo: z.enum(["LAVADO", "PINTURA"]),
   color: z.string().min(1),
   cantidad: z.number().int().positive(),
   inicioProgramado: z.string().datetime(),
-  piezasPorPercha: z.number().positive().max(10).nullable().optional(),
-  velocidadLavado: z.number().min(0.1).max(3.0).nullable().optional(),
+  piezasPorPercha: z.number().positive().max(500).nullable().optional(),
+  velocidadLavado: z.number().min(0.1).max(10.0).nullable().optional(),
   minutosGanchera: z.number().int().min(0).max(1440).optional().default(0),
   minutosColor: z.number().int().min(0).max(1440).optional().default(0),
   split: z
@@ -111,20 +117,101 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
   }
   const data = parsed.data;
+  const esEventual = data.esEventual === true || data.articuloId === "__eventual__";
 
-  const articulo = await prisma.articulo.findUnique({
-    where: { id: data.articuloId },
-    select: { id: true, piezasPorHora: true, configPerchas: true },
-  });
-  if (!articulo) {
-    return NextResponse.json({ error: "Artículo no encontrado" }, { status: 400 });
-  }
-  if (data.tipo === "LAVADO" && (data.piezasPorPercha == null || data.velocidadLavado == null)) {
+  if ((data.tipo === "LAVADO" || esEventual) && (data.piezasPorPercha == null || data.velocidadLavado == null)) {
     return NextResponse.json(
-      { error: "OT de lavado requiere piezasPorPercha y velocidadLavado" },
+      { error: "Se requiere indicar piezas por percha y velocidad de línea" },
       { status: 400 },
     );
   }
+
+  let articulo: { id: string; piezasPorHora: number; configPerchas: string | null } | null = null;
+
+  if (esEventual) {
+    const ppp = data.piezasPorPercha!;
+    const vel = data.velocidadLavado!;
+    const perchas = +(1 / ppp).toFixed(4);
+    const tiempoVueltaMin = +(LARGO_LAVADO_M / vel).toFixed(2);
+    const piezasPorVuelta = +(PERCHAS_LAVADO * ppp).toFixed(2);
+    const piezasPorHora = +((piezasPorVuelta * 60) / tiempoVueltaMin).toFixed(2);
+
+    // Resolver cliente (por clienteId existente, por nombre escrito o "EVENTUAL")
+    let targetClienteId = data.clienteId ?? null;
+    if (targetClienteId) {
+      const found = await prisma.cliente.findUnique({
+        where: { id: targetClienteId },
+        select: { id: true },
+      });
+      if (!found) targetClienteId = null;
+    }
+    if (!targetClienteId) {
+      const nombreCliente = (data.clienteNombre?.trim() || "EVENTUAL").toUpperCase();
+      const cli = await prisma.cliente.upsert({
+        where: { nombre: nombreCliente },
+        update: {},
+        create: { nombre: nombreCliente },
+        select: { id: true },
+      });
+      targetClienteId = cli.id;
+    }
+
+    const descLimpia = data.descripcionEventual?.trim();
+    const codigoEv = descLimpia
+      ? `EVENTUAL - ${descLimpia.toUpperCase().slice(0, 60)}`
+      : "EVENTUAL";
+    const descripcionEv = descLimpia
+      ? `${descLimpia} (Eventual)`
+      : "ARTÍCULO EVENTUAL";
+    const colorArticulo = data.tipo === "PINTURA" ? data.color : "Sin color / Revisar";
+
+    articulo = await prisma.articulo.upsert({
+      where: {
+        clienteId_codigo: {
+          clienteId: targetClienteId,
+          codigo: codigoEv,
+        },
+      },
+      update: {
+        descripcion: descripcionEv,
+        perchas,
+        tiempoVueltaMin,
+        piezasPorVuelta,
+        velLineaMtsMin: vel,
+        piezasPorHora,
+        ...(data.tipo === "PINTURA" ? { color: colorArticulo, colorRevisar: false } : {}),
+      },
+      create: {
+        clienteId: targetClienteId,
+        codigo: codigoEv,
+        descripcion: descripcionEv,
+        perchas,
+        tiempoVueltaMin,
+        piezasPorVuelta,
+        velLineaMtsMin: vel,
+        piezasPorHora,
+        color: colorArticulo,
+        colorRevisar: data.tipo !== "PINTURA",
+      },
+      select: { id: true, piezasPorHora: true, configPerchas: true },
+    });
+  } else {
+    if (!data.articuloId) {
+      return NextResponse.json({ error: "Artículo no seleccionado" }, { status: 400 });
+    }
+    articulo = await prisma.articulo.findUnique({
+      where: { id: data.articuloId },
+      select: { id: true, piezasPorHora: true, configPerchas: true },
+    });
+  }
+
+  if (!articulo) {
+    return NextResponse.json({ error: "Artículo no encontrado" }, { status: 400 });
+  }
+
+  const guardarParametrosLinea = data.tipo === "LAVADO" || esEventual;
+  const ordenPiezasPorPercha = guardarParametrosLinea ? (data.piezasPorPercha ?? null) : null;
+  const ordenVelocidadLinea = guardarParametrosLinea ? (data.velocidadLavado ?? null) : null;
 
   const inicio = new Date(data.inicioProgramado);
 
@@ -155,8 +242,8 @@ export async function POST(req: NextRequest) {
       piezasPorHora: articulo.piezasPorHora,
       color: data.color,
       configPerchas: articulo.configPerchas ?? null,
-      piezasPorPercha: data.tipo === "LAVADO" ? (data.piezasPorPercha ?? null) : null,
-      velocidadLavado: data.tipo === "LAVADO" ? (data.velocidadLavado ?? null) : null,
+      piezasPorPercha: ordenPiezasPorPercha,
+      velocidadLavado: ordenVelocidadLinea,
     };
     return duracionItem(ic).totalSeg;
   };
@@ -200,12 +287,12 @@ export async function POST(req: NextRequest) {
 
     const padre = await prisma.ordenTrabajo.create({
       data: {
-        articuloId: data.articuloId,
+        articuloId: articulo.id,
         tipo: data.tipo,
         color: data.color,
         cantidad: cantidadHoy,
-        piezasPorPercha: data.tipo === "LAVADO" ? (data.piezasPorPercha ?? null) : null,
-        velocidadLavado: data.tipo === "LAVADO" ? (data.velocidadLavado ?? null) : null,
+        piezasPorPercha: ordenPiezasPorPercha,
+        velocidadLavado: ordenVelocidadLinea,
         configPerchas: articulo.configPerchas ?? null,
         minutosGanchera: data.minutosGanchera ?? 0,
         minutosColor: data.minutosColor ?? 0,
@@ -219,12 +306,12 @@ export async function POST(req: NextRequest) {
 
     const continuacion = await prisma.ordenTrabajo.create({
       data: {
-        articuloId: data.articuloId,
+        articuloId: articulo.id,
         tipo: data.tipo,
         color: data.color,
         cantidad: cantidadResto,
-        piezasPorPercha: data.tipo === "LAVADO" ? (data.piezasPorPercha ?? null) : null,
-        velocidadLavado: data.tipo === "LAVADO" ? (data.velocidadLavado ?? null) : null,
+        piezasPorPercha: ordenPiezasPorPercha,
+        velocidadLavado: ordenVelocidadLinea,
         configPerchas: articulo.configPerchas ?? null,
         inicioProgramado: proximoInicio,
         inicioTeorico: proximoInicio,
@@ -250,12 +337,12 @@ export async function POST(req: NextRequest) {
   // La OT entra completa en el turno.
   const orden = await prisma.ordenTrabajo.create({
     data: {
-      articuloId: data.articuloId,
+      articuloId: articulo.id,
       tipo: data.tipo,
       color: data.color,
       cantidad: data.cantidad,
-      piezasPorPercha: data.tipo === "LAVADO" ? (data.piezasPorPercha ?? null) : null,
-      velocidadLavado: data.tipo === "LAVADO" ? (data.velocidadLavado ?? null) : null,
+      piezasPorPercha: ordenPiezasPorPercha,
+      velocidadLavado: ordenVelocidadLinea,
       configPerchas: articulo.configPerchas ?? null,
       minutosGanchera: data.minutosGanchera ?? 0,
       minutosColor: data.minutosColor ?? 0,

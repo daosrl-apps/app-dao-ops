@@ -170,6 +170,16 @@ export function duracionItem(item: ItemCalculable): DuracionItem {
     );
     return { pinturaSeg: 0, lavadoSeg, totalSeg: lavadoSeg };
   }
+  // Si una OT de PINTURA (por ej. Artículo Eventual) trae piezasPorPercha y velocidad de línea propios,
+  // calculamos con la fórmula del circuito (200 perchas, 84 m) que equivale a piezasPorHora.
+  if (item.piezasPorPercha != null && item.velocidadLavado != null) {
+    const pinturaSeg = tiempoLavadoSeg(
+      item.cantidadPiezas,
+      item.piezasPorPercha,
+      item.velocidadLavado,
+    );
+    return { pinturaSeg, lavadoSeg: 0, totalSeg: pinturaSeg };
+  }
   const pinturaSeg = tiempoPinturaSeg(item.cantidadPiezas, item.piezasPorHora);
   return { pinturaSeg, lavadoSeg: 0, totalSeg: pinturaSeg };
 }

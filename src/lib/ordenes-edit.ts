@@ -31,8 +31,8 @@ export function duracionOrdenSeg(args: {
     piezasPorHora: args.piezasPorHora,
     color: args.color,
     configPerchas: args.configPerchas,
-    piezasPorPercha: args.tipo === "LAVADO" ? args.piezasPorPercha : null,
-    velocidadLavado: args.tipo === "LAVADO" ? args.velocidadLavado : null,
+    piezasPorPercha: args.piezasPorPercha,
+    velocidadLavado: args.velocidadLavado,
   };
   return duracionItem(ic).totalSeg;
 }

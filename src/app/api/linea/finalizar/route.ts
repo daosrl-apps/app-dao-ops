@@ -90,8 +90,8 @@ export async function POST(req: NextRequest) {
       piezasPorHora: orden.articulo.piezasPorHora,
       color: orden.color,
       configPerchas: orden.configPerchas ?? null,
-      piezasPorPercha: orden.tipo === "LAVADO" ? orden.piezasPorPercha : null,
-      velocidadLavado: orden.tipo === "LAVADO" ? orden.velocidadLavado : null,
+      piezasPorPercha: orden.piezasPorPercha,
+      velocidadLavado: orden.velocidadLavado,
     };
     return duracionItem(ic).totalSeg;
   };

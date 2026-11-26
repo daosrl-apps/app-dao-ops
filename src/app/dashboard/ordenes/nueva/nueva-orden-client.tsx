@@ -77,12 +77,15 @@ interface SplitInfo {
 export function NuevaOrdenClient() {
   const router = useRouter();
   const [tipo, setTipo] = React.useState<Tipo>("PINTURA");
+  const [esEventual, setEsEventual] = React.useState<boolean>(false);
   const [cliente, setCliente] = React.useState<Cliente | null>(null);
+  const [clienteTexto, setClienteTexto] = React.useState<string>("");
+  const [descripcionEventual, setDescripcionEventual] = React.useState<string>("");
   const [articulo, setArticulo] = React.useState<Articulo | null>(null);
   const [color, setColor] = React.useState<string>("");
   const [cantidad, setCantidad] = React.useState<string>("");
   const [piezasPorPercha, setPiezasPorPercha] = React.useState<number>(1);
-  const [velocidadLavado, setVelocidadLavado] = React.useState<number>(1.0);
+  const [velocidadLavado, setVelocidadLavado] = React.useState<number>(1.68);
 
   const [sugerencia, setSugerencia] = React.useState<Sugerencia | null>(null);
   const [inicioFecha, setInicioFecha] = React.useState<string>(() => hoyISO());
@@ -179,17 +182,31 @@ export function NuevaOrdenClient() {
   const pendienteGanchera = requiereGanchera === null;
   const pendienteColor = aplicaColor && requiereColor === null;
 
+  const requiereParametrosLinea = tipo === "LAVADO" || esEventual;
+
+  // Cálculo en vivo de parámetros de línea cuando es Lavado o Artículo Eventual
+  const calculoLinea = React.useMemo(() => {
+    if (!requiereParametrosLinea || piezasPorPercha <= 0 || velocidadLavado <= 0) return null;
+    const piezasPorVuelta = +(200 * piezasPorPercha).toFixed(2);
+    const tiempoVueltaMin = +(84 / velocidadLavado).toFixed(2);
+    const piezasPorHora = +((piezasPorVuelta * 60) / tiempoVueltaMin).toFixed(1);
+    const cantNum = Number(cantidad) || 0;
+    const duracionMin = cantNum > 0 ? Math.round((cantNum / piezasPorHora) * 60) : 0;
+    return { piezasPorVuelta, tiempoVueltaMin, piezasPorHora, duracionMin };
+  }, [requiereParametrosLinea, piezasPorPercha, velocidadLavado, cantidad]);
+
   const puedeGuardar =
-    !!articulo &&
+    (esEventual || !!articulo) &&
     !!cantidad &&
     Number(cantidad) > 0 &&
+    (!requiereParametrosLinea || (piezasPorPercha > 0 && velocidadLavado > 0)) &&
     !!inicioISO &&
     !inicioTooEarly &&
     gancheraValida &&
     colorValido &&
     !pendienteGanchera &&
     !pendienteColor &&
-    (tipo !== "PINTURA" || !!color || !!articulo?.color);
+    (tipo !== "PINTURA" || !!color || (!esEventual && !!articulo?.color));
 
   const guardar = async (opts?: { cantidadHoy?: number; forzarCompleto?: boolean }) => {
     if (!inicioISO) {
@@ -199,13 +216,17 @@ export function NuevaOrdenClient() {
     setSubmitting(true);
     setError(null);
     const body = {
-      articuloId: articulo!.id,
+      articuloId: esEventual ? "__eventual__" : articulo!.id,
+      esEventual,
+      clienteId: cliente?.id ?? null,
+      clienteNombre: cliente?.nombre ?? (clienteTexto.trim() || "EVENTUAL"),
+      descripcionEventual: esEventual ? descripcionEventual.trim() || null : null,
       tipo,
-      color: tipo === "PINTURA" ? color || articulo!.color : "(lavado)",
+      color: tipo === "PINTURA" ? color || articulo?.color || "" : "(lavado)",
       cantidad: Number(cantidad),
       inicioProgramado: inicioISO,
-      piezasPorPercha: tipo === "LAVADO" ? piezasPorPercha : null,
-      velocidadLavado: tipo === "LAVADO" ? velocidadLavado : null,
+      piezasPorPercha: requiereParametrosLinea ? piezasPorPercha : null,
+      velocidadLavado: requiereParametrosLinea ? velocidadLavado : null,
       minutosGanchera: gancheraMin,
       minutosColor: aplicaColor ? colorMin : 0,
       split: opts?.cantidadHoy != null ? { cantidadHoy: opts.cantidadHoy } : undefined,
@@ -279,20 +300,81 @@ export function NuevaOrdenClient() {
 
         <ClienteAutocomplete
           value={cliente}
+          texto={clienteTexto}
+          onTextoChange={setClienteTexto}
+          esEventual={esEventual}
           onChange={(c) => {
             setCliente(c);
-            setArticulo(null);
-            setColor("");
+            if (!esEventual) {
+              setArticulo(null);
+              setColor("");
+            }
           }}
         />
-        <ArticuloAutocomplete
-          clienteId={cliente?.id ?? null}
-          value={articulo}
-          onChange={(a) => {
-            setArticulo(a);
-            setColor(a?.color ?? "");
-          }}
-        />
+
+        {/* Selector de modo: Artículo de Catálogo vs. Artículo Eventual */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <span className="text-sm font-medium text-slate-700">Producto / Artículo</span>
+            <button
+              type="button"
+              onClick={() => {
+                const next = !esEventual;
+                setEsEventual(next);
+                if (next) {
+                  setArticulo(null);
+                }
+              }}
+              className={
+                "inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition-all " +
+                (esEventual
+                  ? "border-amber-500 bg-amber-100 text-amber-900 shadow-sm"
+                  : "border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100")
+              }
+            >
+              ⚡ {esEventual ? "Modo Artículo Eventual activo (Click para volver al catálogo)" : "Usar Artículo Eventual (no cargado en sistema)"}
+            </button>
+          </div>
+
+          {!esEventual ? (
+            <ArticuloAutocomplete
+              clienteId={cliente?.id ?? null}
+              value={articulo}
+              onSelectEventual={() => {
+                setEsEventual(true);
+                setArticulo(null);
+              }}
+              onChange={(a) => {
+                setArticulo(a);
+                setColor(a?.color ?? "");
+              }}
+            />
+          ) : (
+            <div className="rounded-xl border-2 border-amber-300 bg-amber-50/60 p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-sm font-bold text-amber-900">
+                    ⚡ Artículo Eventual (Pieza no cargada en el catálogo)
+                  </p>
+                  <p className="text-xs text-amber-800">
+                    Completá las piezas por percha y la velocidad de línea abajo para calcular automáticamente el tiempo que ocupará la línea.
+                  </p>
+                </div>
+              </div>
+              <label className="flex flex-col gap-1">
+                <span className="text-xs font-semibold text-slate-700">
+                  Nombre o descripción de la pieza (opcional)
+                </span>
+                <Input
+                  value={descripcionEventual}
+                  onChange={(e) => setDescripcionEventual(e.target.value)}
+                  placeholder="Ej: Soporte eventual, Chapa especial... (si lo dejás vacío dirá ARTÍCULO EVENTUAL)"
+                  className="bg-white"
+                />
+              </label>
+            </div>
+          )}
+        </div>
 
         {tipo === "PINTURA" && (
           <label className="flex flex-col gap-1">
@@ -320,32 +402,58 @@ export function NuevaOrdenClient() {
           />
         </label>
 
-        {tipo === "LAVADO" && (
-          <div className="grid grid-cols-2 gap-4">
-            <label className="flex flex-col gap-1">
-              <span className="text-sm font-medium text-slate-700">Piezas por percha</span>
-              <Select
-                value={piezasPorPercha}
-                onChange={(e) => setPiezasPorPercha(Number(e.target.value))}
-              >
-                {PIEZAS_POR_PERCHA_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </Select>
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-sm font-medium text-slate-700">Velocidad lavado (m/min)</span>
-              <Select
-                value={velocidadLavado}
-                onChange={(e) => setVelocidadLavado(Number(e.target.value))}
-              >
-                {Array.from({ length: 30 }, (_, i) => +(0.1 * (i + 1)).toFixed(1)).map((v) => (
-                  <option key={v} value={v}>{v.toFixed(1)}</option>
-                ))}
-              </Select>
-            </label>
+        {requiereParametrosLinea && (
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <label className="flex flex-col gap-1">
+                <span className="text-sm font-medium text-slate-700">
+                  Cantidad de piezas por percha
+                </span>
+                <Select
+                  value={piezasPorPercha}
+                  onChange={(e) => setPiezasPorPercha(Number(e.target.value))}
+                >
+                  {PIEZAS_POR_PERCHA_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-sm font-medium text-slate-700">
+                  Velocidad de la línea (m/min)
+                </span>
+                <Select
+                  value={velocidadLavado}
+                  onChange={(e) => setVelocidadLavado(Number(e.target.value))}
+                >
+                  {VELOCIDADES_LINEA_OPTIONS.map((v) => (
+                    <option key={v} value={v}>
+                      {v === 1.68 ? "1.68 m/min (Estándar pintura)" : `${v.toFixed(2).replace(/0$/, "")} m/min`}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+            </div>
+
+            {calculoLinea && (
+              <div className="rounded-lg bg-white border border-slate-200 px-3.5 py-2.5 text-xs text-slate-700 flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  <b>Piezas x vuelta:</b> {calculoLinea.piezasPorVuelta} pzs ·{" "}
+                  <b>Tiempo x vuelta:</b> {calculoLinea.tiempoVueltaMin} min ·{" "}
+                  <b>Ritmo:</b> {calculoLinea.piezasPorHora} pzs/h
+                </span>
+                {calculoLinea.duracionMin > 0 && (
+                  <span className="font-bold text-[#1627b1]">
+                    ⏱️ Tiempo estimado en línea:{" "}
+                    {calculoLinea.duracionMin >= 60
+                      ? `${Math.floor(calculoLinea.duracionMin / 60)}h ${calculoLinea.duracionMin % 60}m`
+                      : `${calculoLinea.duracionMin} min`}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -901,50 +1009,65 @@ function OpcionCard({
 // Autocompletes
 // =============================================================================
 
+const VELOCIDADES_LINEA_OPTIONS = Array.from(
+  new Set([
+    ...Array.from({ length: 30 }, (_, i) => +(0.1 * (i + 1)).toFixed(2)),
+    1.68,
+  ]),
+).sort((a, b) => a - b);
+
 function ClienteAutocomplete({
   value,
+  texto,
+  onTextoChange,
+  esEventual,
   onChange,
 }: {
   value: Cliente | null;
+  texto: string;
+  onTextoChange: (v: string) => void;
+  esEventual: boolean;
   onChange: (c: Cliente | null) => void;
 }) {
-  const [q, setQ] = React.useState(value?.nombre ?? "");
   const [open, setOpen] = React.useState(false);
   const [resultados, setResultados] = React.useState<Cliente[]>([]);
 
   React.useEffect(() => {
     if (!open) return;
     const t = setTimeout(async () => {
-      const res = await fetch(`/api/clientes?q=${encodeURIComponent(q)}`);
+      const res = await fetch(`/api/clientes?q=${encodeURIComponent(texto)}`);
       const data = await res.json();
       setResultados(data.clientes ?? []);
     }, 150);
     return () => clearTimeout(t);
-  }, [q, open]);
+  }, [texto, open]);
 
   return (
     <label className="flex flex-col gap-1 relative">
-      <span className="text-sm font-medium text-slate-700">Cliente</span>
+      <span className="text-sm font-medium text-slate-700">
+        Cliente {esEventual && <span className="text-xs text-slate-500 font-normal">(podés elegir uno o escribir un cliente nuevo/eventual)</span>}
+      </span>
       <Input
-        value={q}
+        value={texto}
         onChange={(e) => {
-          setQ(e.target.value);
+          onTextoChange(e.target.value);
           setOpen(true);
           if (value && e.target.value !== value.nombre) onChange(null);
         }}
         onFocus={() => setOpen(true)}
         onBlur={() => setTimeout(() => setOpen(false), 150)}
-        placeholder="Buscar cliente…"
+        placeholder={esEventual ? "Buscar cliente o escribir nombre (ej. EVENTUAL)…" : "Buscar cliente…"}
       />
       {open && resultados.length > 0 && (
         <ul className="absolute z-10 top-full left-0 right-0 mt-1 rounded-xl bg-white shadow-lg border border-slate-200 max-h-80 overflow-y-auto">
           {resultados.map((c) => (
             <li key={c.id}>
               <button
+                type="button"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => {
                   onChange(c);
-                  setQ(c.nombre);
+                  onTextoChange(c.nombre);
                   setOpen(false);
                 }}
                 className="w-full text-left px-4 py-3 hover:bg-slate-100 text-base"
@@ -963,14 +1086,17 @@ function ClienteAutocomplete({
  * Autocomplete de producto. Estilo: el nombre/descripción es el título grande;
  * el código va abajo como subtítulo chico. Al seleccionar, el input muestra
  * la descripción (cae al código solo si no hay descripción).
+ * Además incluye siempre arriba la opción rápida "⚡ ARTÍCULO EVENTUAL".
  */
 function ArticuloAutocomplete({
   clienteId,
   value,
+  onSelectEventual,
   onChange,
 }: {
   clienteId: string | null;
   value: Articulo | null;
+  onSelectEventual: () => void;
   onChange: (a: Articulo | null) => void;
 }) {
   const tituloDe = (a: Articulo) => a.descripcion?.trim() || a.codigo;
@@ -984,7 +1110,10 @@ function ArticuloAutocomplete({
   }, [value]);
 
   React.useEffect(() => {
-    if (!open || !clienteId) return;
+    if (!open || !clienteId) {
+      if (!clienteId) setResultados([]);
+      return;
+    }
     const t = setTimeout(async () => {
       const params = new URLSearchParams({ clienteId });
       if (q) params.set("q", q);
@@ -997,7 +1126,6 @@ function ArticuloAutocomplete({
 
   return (
     <label className="flex flex-col gap-1 relative">
-      <span className="text-sm font-medium text-slate-700">Producto</span>
       <Input
         value={q}
         onChange={(e) => {
@@ -1007,14 +1135,36 @@ function ArticuloAutocomplete({
         }}
         onFocus={() => setOpen(true)}
         onBlur={() => setTimeout(() => setOpen(false), 150)}
-        placeholder={clienteId ? "Buscar producto por nombre o código…" : "Elegí un cliente primero"}
-        disabled={!clienteId}
+        placeholder={
+          clienteId
+            ? "Buscar producto por nombre o código (o elegir Artículo Eventual)…"
+            : "Elegí un cliente primero (o tocá 'Usar Artículo Eventual' arriba)"
+        }
       />
-      {open && resultados.length > 0 && (
+      {open && (
         <ul className="absolute z-10 top-full left-0 right-0 mt-1 rounded-xl bg-white shadow-lg border border-slate-200 max-h-80 overflow-y-auto">
+          <li className="border-b border-amber-200 bg-amber-50/70">
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                onSelectEventual();
+                setOpen(false);
+              }}
+              className="w-full text-left px-4 py-3 hover:bg-amber-100/80"
+            >
+              <div className="text-base font-bold text-amber-900">
+                ⚡ ARTÍCULO EVENTUAL (Pieza no cargada en el sistema)
+              </div>
+              <div className="text-xs text-amber-800 mt-0.5">
+                Cargar manualmente piezas por percha y velocidad de línea para calcular el tiempo
+              </div>
+            </button>
+          </li>
           {resultados.map((a) => (
             <li key={a.id}>
               <button
+                type="button"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => {
                   onChange(a);
