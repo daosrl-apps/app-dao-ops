@@ -13,6 +13,33 @@ import {
 } from "@/lib/schedule";
 import { turnoQueContiene, proximoTurnoDesde, type TurnoConfig } from "@/lib/turnos";
 
+/// Tiempos estándar al reordenar / intercalar órdenes (editables por orden).
+export const ESTANDAR_GANCHERA_MIN = 15;
+export const ESTANDAR_COLOR_MIN = 15;
+
+/**
+ * Calcula los minutos estándar de transición entre dos órdenes consecutivas:
+ * - Ganchera: 15 min si cambia el artículo, 0 min si es el mismo artículo.
+ * - Color: 15 min si ambas son PINTURA y cambia el color, 0 min en otro caso.
+ */
+export function calcularTransicionEstandar(
+  anterior: { articuloId: string; tipo: "LAVADO" | "PINTURA"; color: string } | null,
+  actual: { articuloId: string; tipo: "LAVADO" | "PINTURA"; color: string },
+): { minutosGanchera: number; minutosColor: number } {
+  if (!anterior) {
+    return { minutosGanchera: 0, minutosColor: 0 };
+  }
+  const cambiaArticulo = anterior.articuloId !== actual.articuloId;
+  const cambiaColor =
+    anterior.tipo === "PINTURA" &&
+    actual.tipo === "PINTURA" &&
+    anterior.color.trim().toLowerCase() !== actual.color.trim().toLowerCase();
+  return {
+    minutosGanchera: cambiaArticulo ? ESTANDAR_GANCHERA_MIN : 0,
+    minutosColor: cambiaColor ? ESTANDAR_COLOR_MIN : 0,
+  };
+}
+
 export function duracionOrdenSeg(args: {
   tipo: "LAVADO" | "PINTURA";
   cantidad: number;

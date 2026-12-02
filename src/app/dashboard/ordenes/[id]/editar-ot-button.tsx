@@ -3,14 +3,15 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { Pencil } from "lucide-react";
-import { EditarOTModal, type OrdenEditable } from "../editar-ot-modal";
+import { EditarOTModal, type OrdenEditable, type PendienteResumen } from "../editar-ot-modal";
 
-/**
- * Botón ✏️ del detalle de una OT que abre el modal de edición (dividir /
- * corregir cantidad). Solo se renderiza para SUPERVISOR/ADMIN sobre OTs
- * PENDIENTE o EN_CURSO (lo decide el server component que lo monta).
- */
-export function EditarOTButton({ orden }: { orden: OrdenEditable }) {
+export function EditarOTButton({
+  orden,
+  pendientes = [],
+}: {
+  orden: OrdenEditable;
+  pendientes?: PendienteResumen[];
+}) {
   const router = useRouter();
   const [abierto, setAbierto] = React.useState(false);
 
@@ -26,6 +27,7 @@ export function EditarOTButton({ orden }: { orden: OrdenEditable }) {
       {abierto && (
         <EditarOTModal
           orden={orden}
+          pendientes={pendientes}
           onClose={() => setAbierto(false)}
           onDone={() => {
             setAbierto(false);

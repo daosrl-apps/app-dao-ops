@@ -48,6 +48,8 @@ export default async function OrdenesListPage() {
     finTeorico: o.finTeorico.toISOString(),
     inicioReal: o.inicioReal?.toISOString() ?? null,
     finReal: o.finReal?.toISOString() ?? null,
+    minutosGanchera: o.minutosGanchera ?? 0,
+    minutosColor: o.minutosColor ?? 0,
     creadoPor: o.creadoPor.name,
     piezasPorPercha: o.piezasPorPercha,
     velocidadLavado: o.velocidadLavado,

@@ -15,7 +15,7 @@ let lastSyncAt = 0;
  * Calcula el fin estimado (en ms) de una OT EN_CURSO considerando su inicioReal,
  * duración teórica y pausas (cerradas o abiertas).
  */
-function calcularFinEstimadoEnCursoMs(
+export function calcularFinEstimadoEnCursoMs(
   enCurso: {
     inicioReal: Date | null;
     inicioTeorico: Date;

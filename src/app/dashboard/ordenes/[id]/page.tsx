@@ -54,6 +54,25 @@ export default async function OrdenDetailPage({
     (claims.role === "ADMIN" || claims.role === "SUPERVISOR") &&
     (ot.estado === "PENDIENTE" || ot.estado === "EN_CURSO");
 
+  const pendientesRaw = puedeEditar
+    ? await prisma.ordenTrabajo.findMany({
+        where: { estado: "PENDIENTE" },
+        orderBy: [{ inicioProgramado: "asc" }, { numero: "asc" }],
+        include: { articulo: { select: { codigo: true, descripcion: true } } },
+      })
+    : [];
+
+  const pendientesResumen = pendientesRaw.map((p) => ({
+    id: p.id,
+    numero: p.numero,
+    titulo: p.articulo.descripcion?.trim() || p.articulo.codigo,
+    tipo: p.tipo,
+    color: p.color,
+    cantidad: p.cantidad,
+    inicioTeorico: p.inicioTeorico.toISOString(),
+    finTeorico: p.finTeorico.toISOString(),
+  }));
+
   const titulo = ot.articulo.descripcion?.trim() || ot.articulo.codigo;
   const isLavado = ot.tipo === "LAVADO";
 
@@ -118,7 +137,10 @@ export default async function OrdenDetailPage({
               inicioProgramado: ot.inicioProgramado.toISOString(),
               inicioTeorico: ot.inicioTeorico.toISOString(),
               inicioReal: ot.inicioReal?.toISOString() ?? null,
+              minutosGanchera: ot.minutosGanchera,
+              minutosColor: ot.minutosColor,
             }}
+            pendientes={pendientesResumen}
           />
         </div>
       )}

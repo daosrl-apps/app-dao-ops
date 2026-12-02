@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
   AlertCircle,
+  ArrowDown,
+  ArrowUp,
   CheckCircle2,
   ChevronRight,
   Clock,
@@ -17,7 +19,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { formatFecha, formatHora } from "@/lib/utils";
-import { EditarOTModal } from "./editar-ot-modal";
+import { EditarOTModal, type PendienteResumen } from "./editar-ot-modal";
 
 export interface OrdenView {
   id: string;
@@ -32,6 +34,8 @@ export interface OrdenView {
   finTeorico: string;
   inicioReal: string | null;
   finReal: string | null;
+  minutosGanchera?: number;
+  minutosColor?: number;
   creadoPor: string;
   piezasPorPercha?: number | null;
   velocidadLavado?: number | null;
@@ -77,8 +81,26 @@ export function OrdenesListClient({
     (o) => o.estado === "FINALIZADO" || o.estado === "CANCELADO",
   );
 
-  const cantPendientes = activas.filter((o) => o.estado === "PENDIENTE").length;
+  const pendientes = activas.filter((o) => o.estado === "PENDIENTE");
+  const cantPendientes = pendientes.length;
   const hayDnd = puedeReordenar && cantPendientes > 1;
+
+  const pendientesResumen: PendienteResumen[] = React.useMemo(
+    () =>
+      localItems
+        .filter((o) => o.estado === "PENDIENTE")
+        .map((p) => ({
+          id: p.id,
+          numero: p.numero,
+          titulo: p.articulo.descripcion?.trim() || p.articulo.codigo,
+          tipo: p.tipo,
+          color: p.color,
+          cantidad: p.cantidad,
+          inicioTeorico: p.inicioTeorico,
+          finTeorico: p.finTeorico,
+        })),
+    [localItems],
+  );
 
   // Días del historial expandidos (colapsados por defecto).
   const [diasAbiertos, setDiasAbiertos] = React.useState<Set<string>>(new Set());
@@ -90,19 +112,10 @@ export function OrdenesListClient({
       return next;
     });
 
-  const onDrop = async (targetIndex: number) => {
-    const from = dragIndex;
-    setDragIndex(null);
-    if (from === null || from === targetIndex) return;
-    if (activas[from].estado !== "PENDIENTE" || activas[targetIndex].estado !== "PENDIENTE") {
-      return;
-    }
-    const a = [...activas];
-    const [m] = a.splice(from, 1);
-    a.splice(targetIndex, 0, m);
-    setLocalItems([...a, ...viejas]);
+  const aplicarNuevoOrden = async (nuevasActivas: OrdenView[]) => {
+    setLocalItems([...nuevasActivas, ...viejas]);
     setReordenando(true);
-    const ids = a.filter((o) => o.estado === "PENDIENTE").map((o) => o.id);
+    const ids = nuevasActivas.filter((o) => o.estado === "PENDIENTE").map((o) => o.id);
     const res = await fetch("/api/ordenes/reordenar", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -114,6 +127,31 @@ export function OrdenesListClient({
       alert(typeof data.error === "string" ? data.error : "No se pudo reordenar.");
     }
     router.refresh();
+  };
+
+  const onDrop = async (targetIndex: number) => {
+    const from = dragIndex;
+    setDragIndex(null);
+    if (from === null || from === targetIndex) return;
+    if (activas[from].estado !== "PENDIENTE" || activas[targetIndex].estado !== "PENDIENTE") {
+      return;
+    }
+    const a = [...activas];
+    const [m] = a.splice(from, 1);
+    a.splice(targetIndex, 0, m);
+    await aplicarNuevoOrden(a);
+  };
+
+  const moverPaso = async (id: string, delta: -1 | 1) => {
+    const pIdx = pendientes.findIndex((p) => p.id === id);
+    if (pIdx < 0) return;
+    const targetPIdx = pIdx + delta;
+    if (targetPIdx < 0 || targetPIdx >= pendientes.length) return;
+    const enCursoList = activas.filter((o) => o.estado === "EN_CURSO");
+    const nextPend = [...pendientes];
+    const [moved] = nextPend.splice(pIdx, 1);
+    nextPend.splice(targetPIdx, 0, moved);
+    await aplicarNuevoOrden([...enCursoList, ...nextPend]);
   };
 
   const borrarTodas = async () => {
@@ -159,8 +197,9 @@ export function OrdenesListClient({
 
       {hayDnd && (
         <p className="mb-2 text-sm text-slate-500">
-          Arrastrá las OTs <b>pendientes</b> para reordenarlas. La cola se recalcula
-          respetando los 15 min entre OTs (+30 si cambia el color).
+          Usá las flechas <b>↑↓</b> (o arrastrá en PC) para cambiar el orden de las OTs{" "}
+          <b>pendientes</b>. Se recalculan automáticamente los horarios, turnos y transiciones
+          estándar (15 min ganchera / 15 min color).
         </p>
       )}
 
@@ -193,6 +232,10 @@ export function OrdenesListClient({
                     draggable={draggable}
                     dragging={dragIndex === i}
                     reordenando={reordenando}
+                    puedeSubir={draggable && pendientes[0]?.id !== o.id}
+                    puedeBajar={draggable && pendientes[pendientes.length - 1]?.id !== o.id}
+                    onSubir={() => moverPaso(o.id, -1)}
+                    onBajar={() => moverPaso(o.id, 1)}
                     onDragStart={() => draggable && setDragIndex(i)}
                     onDragOver={(e) => {
                       if (draggable && dragIndex !== null) e.preventDefault();
@@ -268,6 +311,7 @@ export function OrdenesListClient({
       {editando && (
         <EditarOTModal
           orden={editando}
+          pendientes={pendientesResumen}
           onClose={() => setEditando(null)}
           onDone={() => {
             setEditando(null);
@@ -289,6 +333,10 @@ function OrdenRow({
   draggable,
   dragging,
   reordenando,
+  puedeSubir,
+  puedeBajar,
+  onSubir,
+  onBajar,
   onDragStart,
   onDragOver,
   onDrop,
@@ -301,6 +349,10 @@ function OrdenRow({
   draggable: boolean;
   dragging: boolean;
   reordenando: boolean;
+  puedeSubir?: boolean;
+  puedeBajar?: boolean;
+  onSubir?: () => void;
+  onBajar?: () => void;
   onDragStart?: () => void;
   onDragOver?: (e: React.DragEvent) => void;
   onDrop?: () => void;
@@ -309,6 +361,8 @@ function OrdenRow({
   borrandoId: string | null;
   onBorrar: () => void;
 }) {
+  const minG = o.minutosGanchera ?? 0;
+  const minC = o.minutosColor ?? 0;
   return (
     <li
       draggable={draggable}
@@ -318,14 +372,38 @@ function OrdenRow({
       className={
         "flex items-center justify-between p-4 sm:p-5 hover:bg-slate-50 gap-2 sm:gap-3 " +
         (dragging ? "opacity-50 " : "") +
-        (reordenando ? "pointer-events-none " : "")
+        (reordenando ? "pointer-events-none opacity-70 " : "")
       }
     >
       {draggable && (
-        <GripVertical
-          className="h-5 w-5 shrink-0 cursor-grab text-slate-400"
-          aria-label="Arrastrar para reordenar"
-        />
+        <div className="flex items-center gap-1 shrink-0">
+          <GripVertical
+            className="hidden sm:block h-5 w-5 shrink-0 cursor-grab text-slate-400"
+            aria-label="Arrastrar para reordenar"
+          />
+          <div className="flex flex-col gap-0.5">
+            <button
+              type="button"
+              disabled={!puedeSubir || reordenando}
+              onClick={onSubir}
+              aria-label="Subir un puesto"
+              title="Subir un puesto en la secuencia"
+              className="rounded border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-100 hover:text-[#1627b1] disabled:opacity-25 disabled:cursor-not-allowed"
+            >
+              <ArrowUp className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={!puedeBajar || reordenando}
+              onClick={onBajar}
+              aria-label="Bajar un puesto"
+              title="Bajar un puesto en la secuencia"
+              className="rounded border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-100 hover:text-[#1627b1] disabled:opacity-25 disabled:cursor-not-allowed"
+            >
+              <ArrowDown className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
       )}
       <Link
         href={`/dashboard/ordenes/${o.id}`}
@@ -380,6 +458,16 @@ function OrdenRow({
           ) : (
             <p className="text-sm font-medium text-slate-700">
               {formatRango(o.inicioTeorico, o.finTeorico)}
+              {(minG > 0 || minC > 0) && o.estado === "PENDIENTE" && (
+                <span className="ml-2 inline-block rounded bg-indigo-50 px-1.5 py-0.5 text-[11px] font-semibold text-indigo-700">
+                  +{minG + minC}m prep
+                  {minG > 0 && minC > 0
+                    ? ` (${minG}g+${minC}c)`
+                    : minG > 0
+                      ? " (ganch.)"
+                      : " (color)"}
+                </span>
+              )}
             </p>
           )}
         </div>
