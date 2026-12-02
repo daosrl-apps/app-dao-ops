@@ -12,8 +12,10 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { prisma } from "@/lib/db";
 import { requireSessionApi } from "@/lib/auth-guards";
 import { aplicarExtension, revertirExtension } from "@/lib/turnos";
+import { reprogramarColaPendientesPorTurnos } from "@/lib/cola-sync";
 
 const Body = z.object({
   soloUnaVez: z.boolean().default(false),
@@ -29,7 +31,8 @@ export async function POST(req: NextRequest) {
   }
 
   await aplicarExtension(parsed.data.soloUnaVez);
-  return NextResponse.json({ ok: true });
+  const reprogramadas = await reprogramarColaPendientesPorTurnos(prisma);
+  return NextResponse.json({ ok: true, reprogramadas });
 }
 
 export async function DELETE() {
@@ -37,5 +40,6 @@ export async function DELETE() {
   if ("response" in auth) return auth.response;
 
   await revertirExtension();
-  return NextResponse.json({ ok: true });
+  const reprogramadas = await reprogramarColaPendientesPorTurnos(prisma);
+  return NextResponse.json({ ok: true, reprogramadas });
 }

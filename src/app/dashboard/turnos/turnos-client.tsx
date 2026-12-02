@@ -80,6 +80,34 @@ export function TurnosClient({
   // Validación local de solape / 24 h para feedback inmediato.
   const errorLocal = validarLocal(turnos);
 
+  const aplicarPreset = (preset: "8h" | "9h" | "12h") => {
+    setMsg(null);
+    setError(null);
+    if (preset === "8h") {
+      setTurnos([
+        { orden: 1, nombre: "Mañana", horaInicio: 6, minutoInicio: 0, duracionMin: 480, habilitado: true },
+        { orden: 2, nombre: "Tarde", horaInicio: 14, minutoInicio: 0, duracionMin: 480, habilitado: true },
+        { orden: 3, nombre: "Noche", horaInicio: 22, minutoInicio: 0, duracionMin: 480, habilitado: false },
+      ]);
+    } else if (preset === "9h") {
+      setTurnos([
+        { orden: 1, nombre: "Mañana", horaInicio: 6, minutoInicio: 0, duracionMin: 540, habilitado: true },
+        { orden: 2, nombre: "Tarde", horaInicio: 15, minutoInicio: 0, duracionMin: 540, habilitado: true },
+        { orden: 3, nombre: "Noche", horaInicio: 22, minutoInicio: 0, duracionMin: 480, habilitado: false },
+      ]);
+    } else {
+      setTurnos([
+        { orden: 1, nombre: "Mañana", horaInicio: 6, minutoInicio: 0, duracionMin: 720, habilitado: true },
+        { orden: 2, nombre: "Tarde", horaInicio: 18, minutoInicio: 0, duracionMin: 720, habilitado: true },
+        { orden: 3, nombre: "Noche", horaInicio: 22, minutoInicio: 0, duracionMin: 480, habilitado: false },
+      ]);
+    }
+  };
+
+  const habilitados = turnos.filter((t) => t.habilitado);
+  const totalMinHabilitados = habilitados.reduce((acc, t) => acc + t.duracionMin, 0);
+  const es24hs = totalMinHabilitados >= 24 * 60;
+
   const guardar = async () => {
     setSaving(true);
     setMsg(null);
@@ -91,7 +119,13 @@ export function TurnosClient({
     });
     setSaving(false);
     if (res.ok) {
-      setMsg("Turnos guardados.");
+      const data = await res.json().catch(() => ({}));
+      const rep = typeof data.reprogramadas === "number" ? data.reprogramadas : 0;
+      setMsg(
+        rep > 0
+          ? `Turnos guardados. Se actualizó la programación de ${rep} orden(es) pendiente(s) en el Gantt.`
+          : "Turnos guardados. La programación del Gantt ya está alineada con estos horarios.",
+      );
       router.refresh();
     } else {
       const data = await res.json().catch(() => ({}));
@@ -113,6 +147,54 @@ export function TurnosClient({
 
   return (
     <div className="space-y-4">
+      {/* Accesos rápidos para esquemas habituales */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <p className="text-xs font-bold uppercase tracking-wide text-slate-500 mb-2">
+          Esquemas rápidos (luego tocá Guardar)
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => aplicarPreset("8h")}
+            className="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-sm font-bold text-slate-800 hover:bg-slate-100"
+          >
+            2 × 8 hs (06:00 → 22:00)
+          </button>
+          <button
+            type="button"
+            onClick={() => aplicarPreset("9h")}
+            className="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-sm font-bold text-slate-800 hover:bg-slate-100"
+          >
+            2 × 9 hs (06:00 → 00:00)
+          </button>
+          <button
+            type="button"
+            onClick={() => aplicarPreset("12h")}
+            className="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-sm font-bold text-slate-800 hover:bg-slate-100"
+          >
+            2 × 12 hs (24 hs corrido)
+          </button>
+        </div>
+        <p className="mt-2.5 text-xs text-slate-600">
+          {habilitados.length === 0 ? (
+            <span className="text-amber-700 font-semibold">
+              ⚠️ No hay ningún turno habilitado (se usará 24 hs por defecto).
+            </span>
+          ) : es24hs ? (
+            <span className="text-amber-700 font-semibold">
+              ⚠️ Jornada continua de 24 hs: la fábrica no cierra, las órdenes no saltarán al día
+              siguiente.
+            </span>
+          ) : (
+            <span className="text-emerald-700 font-semibold">
+              ✓ Jornada activa: {(totalMinHabilitados / 60).toFixed(1).replace(/\.0$/, "")} hs por día.
+              Las órdenes que superen el cierre preguntarán para partir o pasar al día siguiente, y
+              al guardar se actualizará el Gantt automáticamente.
+            </span>
+          )}
+        </p>
+      </div>
+
       {extenderActivo && (
         <div className="flex items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4">
           <p className="text-sm font-medium text-amber-900">

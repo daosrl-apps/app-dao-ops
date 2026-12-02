@@ -1,21 +1,18 @@
 /**
  * Helpers de servidor para editar OTs ya creadas (dividir en 2 / corregir
- * cantidad). Viven acá para no duplicar el cálculo de duración ni el
- * recompactado de la cola entre `/api/ordenes/[id]` (PATCH) y
- * `/api/ordenes/[id]/split` (POST).
- *
- * `schedule.ts` se mantiene libre de DB (funciones puras testeables); este
- * módulo es el pegamento con Prisma.
+ * cantidad / borrar). Viven acá para no duplicar el cálculo de duración ni el
+ * reencadenado respetando los turnos vigentes.
  */
 import type { Prisma } from "@prisma/client";
-import { duracionItem, type ItemCalculable } from "@/lib/schedule";
+import {
+  ceilAMinuto,
+  duracionItem,
+  reencadenarEnJornada,
+  type ItemCalculable,
+  type ItemReencadenable,
+} from "@/lib/schedule";
+import { turnoQueContiene, proximoTurnoDesde, type TurnoConfig } from "@/lib/turnos";
 
-/**
- * Duración teórica (segundos) de una OT para una `cantidad` dada, reusando la
- * misma fórmula que la creación (pintura: cantidad/piezasPorHora; lavado:
- * vueltas del circuito). Los parámetros de lavado se ignoran si la OT es
- * PINTURA y viceversa.
- */
 export function duracionOrdenSeg(args: {
   tipo: "LAVADO" | "PINTURA";
   cantidad: number;
@@ -38,10 +35,71 @@ export function duracionOrdenSeg(args: {
 }
 
 /**
- * Recompacta las OTs PENDIENTE posteriores a `inicioProgramadoRef`
- * desplazándolas `deltaMs` (positivo = más tarde, negativo = más temprano).
- * Misma mecánica que el recompactado al borrar una OT: solo se mueven las
- * PENDIENTE; las EN_CURSO / FINALIZADO quedan donde están.
+ * Re-encadena todas las OTs PENDIENTE posteriores a `inicioProgramadoRef` a partir
+ * de `finReferencia`, respetando sus tiempos de transición y las ventanas de Turnos
+ * vigentes (para que ninguna orden quede metida en horarios de fábrica cerrada).
+ */
+export async function reencadenarPosterioresEnJornada(
+  tx: Prisma.TransactionClient,
+  inicioProgramadoRef: Date,
+  finReferencia: Date,
+  turnos: TurnoConfig[],
+  excludeId?: string,
+): Promise<void> {
+  const posteriores = await tx.ordenTrabajo.findMany({
+    where: {
+      estado: "PENDIENTE",
+      ...(excludeId ? { id: { not: excludeId } } : {}),
+      inicioProgramado: { gt: inicioProgramadoRef },
+    },
+    orderBy: [{ inicioProgramado: "asc" }, { numero: "asc" }],
+    select: {
+      id: true,
+      tipo: true,
+      color: true,
+      inicioTeorico: true,
+      finTeorico: true,
+      minutosGanchera: true,
+      minutosColor: true,
+    },
+  });
+
+  if (posteriores.length === 0) return;
+
+  const primeraGapSeg =
+    ((posteriores[0].minutosGanchera ?? 0) + (posteriores[0].minutosColor ?? 0)) * 60;
+  const ancla = ceilAMinuto(new Date(finReferencia.getTime() + primeraGapSeg * 1000));
+
+  const items: ItemReencadenable[] = posteriores.map((p) => ({
+    tipo: p.tipo,
+    color: p.color,
+    gapSeg: ((p.minutosGanchera ?? 0) + (p.minutosColor ?? 0)) * 60,
+    duracionSeg: Math.max(
+      60,
+      Math.round((p.finTeorico.getTime() - p.inicioTeorico.getTime()) / 1000),
+    ),
+  }));
+
+  const plan = reencadenarEnJornada(items, ancla, {
+    ventanaDe: (t) => turnoQueContiene(turnos, t),
+    proximoInicio: (desde) => proximoTurnoDesde(turnos, desde),
+  });
+
+  for (let i = 0; i < posteriores.length; i++) {
+    const { inicio, fin } = plan[i];
+    await tx.ordenTrabajo.update({
+      where: { id: posteriores[i].id },
+      data: {
+        inicioProgramado: inicio,
+        inicioTeorico: inicio,
+        finTeorico: fin,
+      },
+    });
+  }
+}
+
+/**
+ * Alias de compatibilidad: si no se pasan turnos, desplaza por deltaMs simple.
  */
 export async function desplazarPosteriores(
   tx: Prisma.TransactionClient,

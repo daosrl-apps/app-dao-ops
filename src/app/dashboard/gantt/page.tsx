@@ -1,7 +1,8 @@
 import { prisma } from "@/lib/db";
 import { requireSession } from "@/lib/auth-guards";
 import { sincronizarColaPendientesAlTiempoActual } from "@/lib/cola-sync";
-import { GanttClient, type GanttOT } from "./gantt-client";
+import { obtenerTurnos } from "@/lib/turnos";
+import { GanttClient, type GanttOT, type GanttTurno } from "./gantt-client";
 
 export const dynamic = "force-dynamic";
 
@@ -9,30 +10,34 @@ export default async function GanttPage() {
   await requireSession(["SUPERVISOR", "ADMIN", "OPERARIO"]);
   await sincronizarColaPendientesAlTiempoActual(prisma);
 
-  // Ventana de relevancia: SIEMPRE las activas (PENDIENTE/EN_CURSO) más las
-  // finalizadas de los últimos 14 días. Sin este filtro, `take` + orderBy asc
-  // devolvía las 200 OTs MÁS VIEJAS: las FINALIZADO se acumulan indefinidamente
-  // (conservan su inicioTeorico original), copan los cupos y expulsan a las
-  // órdenes actuales, dejando el Gantt "clavado" en fechas viejas.
   const ahora = new Date();
   const desde = new Date(ahora.getTime() - 14 * 24 * 60 * 60 * 1000);
 
-  const ordenes = await prisma.ordenTrabajo.findMany({
-    take: 500,
-    where: {
-      estado: { not: "CANCELADO" },
-      OR: [
-        { estado: { in: ["PENDIENTE", "EN_CURSO"] } },
-        { finReal: { gte: desde } },
-        { finTeorico: { gte: desde } },
-      ],
-    },
-    orderBy: { inicioTeorico: "asc" },
-    include: {
-      articulo: { select: { codigo: true, descripcion: true } },
-      pausas: { where: { fin: { not: null } }, select: { inicio: true, fin: true } },
-    },
-  });
+  const [ordenes, turnosRaw] = await Promise.all([
+    prisma.ordenTrabajo.findMany({
+      take: 500,
+      where: {
+        estado: { not: "CANCELADO" },
+        OR: [
+          { estado: { in: ["PENDIENTE", "EN_CURSO"] } },
+          { finReal: { gte: desde } },
+          { finTeorico: { gte: desde } },
+        ],
+      },
+      orderBy: { inicioTeorico: "asc" },
+      include: {
+        articulo: { select: { codigo: true, descripcion: true } },
+        pausas: { where: { fin: { not: null } }, select: { inicio: true, fin: true } },
+      },
+    }),
+    obtenerTurnos(),
+  ]);
+
+  const turnos: GanttTurno[] = turnosRaw.map((t) => ({
+    horaInicio: t.horaInicio,
+    minutoInicio: t.minutoInicio,
+    duracionMin: t.duracionMin,
+  }));
 
   const items: GanttOT[] = ordenes.map((o) => ({
     id: o.id,
@@ -62,7 +67,7 @@ export default async function GanttPage() {
           Órdenes de trabajo sobre una regla de tiempo continua.
         </p>
       </div>
-      <GanttClient items={items} />
+      <GanttClient items={items} turnos={turnos} />
     </section>
   );
 }

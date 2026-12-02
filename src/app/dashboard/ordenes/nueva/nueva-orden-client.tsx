@@ -52,6 +52,7 @@ interface Articulo {
 interface Sugerencia {
   sugerido: string;
   minimo: string;
+  saltoTurno?: boolean;
   gapSeg: number;
   razon: "con_orden_previa" | "sin_orden_activa" | "sin_orden_previa" | "base" | "cambio_color";
   ordenAnterior: {
@@ -68,6 +69,7 @@ interface Sugerencia {
 }
 
 interface SplitInfo {
+  fueraDeTurno?: boolean;
   fitSeg: number;
   restoSeg: number;
   finTurno: string;
@@ -137,22 +139,29 @@ export function NuevaOrdenClient() {
   // Recalcular dinámicamente el inicio sugerido según los minutos de preparación / transición configurados
   React.useEffect(() => {
     if (!sugerencia) return;
-    if (sugerencia.ordenAnterior && sugerencia.ordenAnterior.esActiva) {
+    const MIN_MS = 60_000;
+    const sugeridoMs = new Date(sugerencia.sugerido).getTime();
+    if (sugerencia.saltoTurno) {
+      // La orden anterior terminó fuera del horario de turno (ej. cierre a las 00:00):
+      // arrancamos directamente en la apertura del próximo turno (ej. 06:00).
+      const inicioRedondeado = new Date(Math.ceil((sugeridoMs + totalGapMin * 60_000) / MIN_MS) * MIN_MS);
+      setInicioFecha(toYMD(inicioRedondeado));
+      setInicioHora(toHHMM(inicioRedondeado));
+    } else if (sugerencia.ordenAnterior && sugerencia.ordenAnterior.esActiva) {
       const finPrev = new Date(sugerencia.ordenAnterior.finTeorico);
-      const nuevoInicio = new Date(finPrev.getTime() + totalGapMin * 60 * 1000);
-      const MIN_MS = 60_000;
+      const nuevoInicio = new Date(
+        Math.max(sugeridoMs, finPrev.getTime() + totalGapMin * 60 * 1000),
+      );
       const inicioRedondeado = new Date(Math.ceil(nuevoInicio.getTime() / MIN_MS) * MIN_MS);
       setInicioFecha(toYMD(inicioRedondeado));
       setInicioHora(toHHMM(inicioRedondeado));
     } else if (sugerencia.sugerido) {
-      const base = new Date(sugerencia.sugerido);
-      const nuevoInicio = new Date(base.getTime() + totalGapMin * 60 * 1000);
-      const MIN_MS = 60_000;
+      const nuevoInicio = new Date(sugeridoMs + totalGapMin * 60 * 1000);
       const inicioRedondeado = new Date(Math.ceil(nuevoInicio.getTime() / MIN_MS) * MIN_MS);
       setInicioFecha(toYMD(inicioRedondeado));
       setInicioHora(toHHMM(inicioRedondeado));
     }
-  }, [sugerencia?.ordenAnterior?.finTeorico, sugerencia?.ordenAnterior?.esActiva, sugerencia?.sugerido, totalGapMin]);
+  }, [sugerencia?.ordenAnterior?.finTeorico, sugerencia?.ordenAnterior?.esActiva, sugerencia?.sugerido, sugerencia?.saltoTurno, totalGapMin]);
 
   // Puede ser null mientras el usuario está editando los campos (fecha/hora incompletas).
   const inicioISO = React.useMemo(() => {
@@ -209,7 +218,11 @@ export function NuevaOrdenClient() {
     !pendienteColor &&
     (tipo !== "PINTURA" || !!color || (!esEventual && !!articulo?.color));
 
-  const guardar = async (opts?: { cantidadHoy?: number; forzarCompleto?: boolean }) => {
+  const guardar = async (opts?: {
+    cantidadHoy?: number;
+    forzarCompleto?: boolean;
+    moverAlProximoTurno?: boolean;
+  }) => {
     if (!inicioISO) {
       setError("Ingresá una fecha y hora de inicio válidas.");
       return;
@@ -232,6 +245,7 @@ export function NuevaOrdenClient() {
       minutosColor: aplicaColor ? colorMin : 0,
       split: opts?.cantidadHoy != null ? { cantidadHoy: opts.cantidadHoy } : undefined,
       forzarCompleto: opts?.forzarCompleto ?? undefined,
+      moverAlProximoTurno: opts?.moverAlProximoTurno ?? undefined,
     };
     const res = await fetch("/api/ordenes", {
       method: "POST",
@@ -256,6 +270,7 @@ export function NuevaOrdenClient() {
     }
     if (data.needsSplit) {
       setSplitInfo({
+        fueraDeTurno: data.fueraDeTurno === true,
         fitSeg: data.fitSeg,
         restoSeg: data.restoSeg,
         finTurno: data.finTurno,
@@ -791,8 +806,12 @@ function SugerenciaInfo({
 // NoEntraDialog — la OT no entra en el turno: partir / extender N h / completar
 // =============================================================================
 
-type ConfirmPayload = { cantidadHoy?: number; forzarCompleto?: boolean };
-type Modo = "partir" | "extender" | "completar";
+type ConfirmPayload = {
+  cantidadHoy?: number;
+  forzarCompleto?: boolean;
+  moverAlProximoTurno?: boolean;
+};
+type Modo = "proximo" | "partir" | "extender" | "completar";
 
 function NoEntraDialog({
   cantidadTotal,
@@ -813,29 +832,30 @@ function NoEntraDialog({
 }) {
   // fit + resto = duración total de la OT (en segundos).
   const durTotalSeg = info.fitSeg + info.restoSeg;
-  const [modo, setModo] = React.useState<Modo>("partir");
 
   // Verbo según el tipo de OT (pintar / lavar) para las leyendas.
   const verbCond = tipo === "PINTURA" ? "pintarían" : "lavarían"; // "se {verbCond}"
   const verbInf = tipo === "PINTURA" ? "pintarse" : "lavarse"; //   "a {verbInf}"
 
   // --- Opción 1: partir en el borde del turno (sin pedir cantidad) ------------
-  // Lo que entra hasta el cierre se hace hoy; el resto pasa al turno siguiente.
   const partirHoy = info.sugerenciaCantidadHoy;
   const partirResto = cantidadTotal - partirHoy;
   const partirValido = partirHoy > 0 && partirResto > 0;
+
+  // Si no entra ni una pieza hoy (o la fábrica ya cerró), la opción por defecto
+  // es pasarla completa al inicio del próximo turno habilitado.
+  const [modo, setModo] = React.useState<Modo>(partirValido ? "partir" : "proximo");
 
   // --- Opción 2: extender el turno N horas -----------------------------------
   const [horas, setHoras] = React.useState<string>("1");
   const horasValido = /^\d+$/.test(horas) && Number(horas) > 0;
   const horasNum = horasValido ? Number(horas) : 0;
-  // Piezas que entran hoy con la extensión (duración es lineal en la cantidad).
   const tiempoHoySeg = info.fitSeg + horasNum * 3600;
   const cantidadHoyExt =
     durTotalSeg > 0
       ? Math.max(0, Math.min(cantidadTotal, Math.floor((cantidadTotal * tiempoHoySeg) / durTotalSeg)))
       : 0;
-  const restoExt = cantidadTotal - cantidadHoyExt; // piezas que pasan al otro día
+  const restoExt = cantidadTotal - cantidadHoyExt;
   const entraTodoConExtension = restoExt <= 0;
   const finExtendido = new Date(new Date(info.finTurno).getTime() + horasNum * 3600 * 1000);
   const extenderValido = horasValido && cantidadHoyExt > 0;
@@ -844,10 +864,11 @@ function NoEntraDialog({
   const finCompleto = inicioISO ? new Date(new Date(inicioISO).getTime() + durTotalSeg * 1000) : null;
 
   const confirmar = () => {
-    if (modo === "partir") {
+    if (modo === "proximo") {
+      onConfirm({ moverAlProximoTurno: true });
+    } else if (modo === "partir") {
       onConfirm({ cantidadHoy: partirHoy });
     } else if (modo === "extender") {
-      // Si con la extensión entra todo, es una sola OT completa (sin continuación).
       if (entraTodoConExtension) onConfirm({ forzarCompleto: true });
       else onConfirm({ cantidadHoy: cantidadHoyExt });
     } else {
@@ -856,40 +877,70 @@ function NoEntraDialog({
   };
 
   const puedeConfirmar =
-    modo === "partir" ? partirValido : modo === "extender" ? extenderValido : true;
+    modo === "proximo"
+      ? true
+      : modo === "partir"
+        ? partirValido
+        : modo === "extender"
+          ? extenderValido
+          : true;
 
   const etiquetaConfirmar =
-    modo === "partir" ? "Partir" : modo === "extender" ? "Extender" : "Extender hasta terminar";
+    modo === "proximo"
+      ? "Pasar al próximo turno"
+      : modo === "partir"
+        ? "Partir"
+        : modo === "extender"
+          ? "Extender"
+          : "Extender hasta terminar";
 
   return (
     <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-6 z-50">
       <div className="bg-white text-slate-900 rounded-2xl w-full max-w-lg p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
         <h2 className="text-2xl font-black mb-2">La OT no entra en el turno</h2>
         <p className="text-slate-600 mb-4">
-          El turno termina a las <b>{formatHora(new Date(info.finTurno))}</b>. Elegí qué hacer:
+          {info.fueraDeTurno ? (
+            <>
+              El horario elegido cae fuera de los turnos habilitados (fábrica cerrada). El próximo
+              turno arranca el <b>{formatFechaHora(new Date(info.proximoInicio))}</b>. Elegí qué hacer:
+            </>
+          ) : (
+            <>
+              El turno termina a las <b>{formatHora(new Date(info.finTurno))}</b>. Elegí qué hacer:
+            </>
+          )}
         </p>
 
         <div className="space-y-3">
-          {/* Opción 1 — Partir */}
+          {/* Opción: Pasar completa al próximo turno */}
           <OpcionCard
-            activo={modo === "partir"}
-            onSelect={() => setModo("partir")}
-            titulo="Partir la OT"
-            descripcion="Lo que no entra hasta el cierre pasa al comienzo del turno del día siguiente."
+            activo={modo === "proximo"}
+            onSelect={() => setModo("proximo")}
+            titulo="Pasar completa al próximo turno"
+            descripcion="No se parte: todas las piezas se programan al inicio del siguiente turno habilitado."
           >
-            {partirValido ? (
+            <p className="text-sm text-slate-600">
+              Las <b>{cantidadTotal}</b> piezas arrancan el{" "}
+              <b>{formatFechaHora(new Date(info.proximoInicio))}</b>.
+            </p>
+          </OpcionCard>
+
+          {/* Opción: Partir (si entra al menos 1 pieza hoy) */}
+          {partirValido && (
+            <OpcionCard
+              activo={modo === "partir"}
+              onSelect={() => setModo("partir")}
+              titulo="Partir la OT"
+              descripcion="Lo que no entra hasta el cierre pasa al comienzo del turno del día siguiente."
+            >
               <p className="text-sm text-slate-600">
                 Hoy: <b>{partirHoy}</b> · Continuación ({formatFechaHora(new Date(info.proximoInicio))}):{" "}
                 <b>{partirResto}</b>.
               </p>
-            ) : (
-              <p className="text-sm text-amber-700">
-                No alcanza a completarse ni una pieza antes del cierre. Usá una de las otras opciones.
-              </p>
-            )}
-          </OpcionCard>
+            </OpcionCard>
+          )}
 
-          {/* Opción 2 — Extender el turno N horas */}
+          {/* Opción: Extender el turno N horas */}
           <OpcionCard
             activo={modo === "extender"}
             onSelect={() => setModo("extender")}
@@ -931,7 +982,7 @@ function NoEntraDialog({
             )}
           </OpcionCard>
 
-          {/* Opción 3 — Extender hasta terminar */}
+          {/* Opción: Extender hasta terminar */}
           <OpcionCard
             activo={modo === "completar"}
             onSelect={() => setModo("completar")}

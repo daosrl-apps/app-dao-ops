@@ -26,8 +26,9 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { requireSessionApi } from "@/lib/auth-guards";
 import { registrarAuditoria } from "@/lib/auditoria";
-import { tiempoCambioSeg, ceilAMinuto } from "@/lib/schedule";
-import { duracionOrdenSeg, desplazarPosteriores } from "@/lib/ordenes-edit";
+import { tiempoCambioSeg, ceilAMinuto, colocarEnJornada } from "@/lib/schedule";
+import { duracionOrdenSeg, reencadenarPosterioresEnJornada } from "@/lib/ordenes-edit";
+import { obtenerTurnos, turnoQueContiene, proximoTurnoDesde } from "@/lib/turnos";
 
 const Body = z.object({
   piezasHechas: z.number().int().min(0).optional(),
@@ -90,9 +91,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     });
 
   const nuevaCantidadActual = piezasHechas + quedaEnEsta;
-  const finActualPrevioMs = orden.finTeorico.getTime();
   const nuevoFinActual = new Date(orden.inicioTeorico.getTime() + computar(nuevaCantidadActual) * 1000);
-  const deltaMs = nuevoFinActual.getTime() - finActualPrevioMs;
+  const turnos = await obtenerTurnos();
 
   const continuacion = await prisma.$transaction(async (tx) => {
     // 1) La OT actual queda con menos piezas → recalcular su fin teórico.
@@ -101,10 +101,10 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       data: { cantidad: nuevaCantidadActual, finTeorico: nuevoFinActual },
     });
 
-    // 2) Recompactar la cola posterior por el tiempo liberado.
-    await desplazarPosteriores(tx, orden.inicioProgramado, deltaMs);
+    // 2) Recompactar la cola posterior respetando las ventanas de turnos.
+    await reencadenarPosterioresEnJornada(tx, orden.inicioProgramado, nuevoFinActual, turnos, orden.id);
 
-    // 3) La OT nueva se agenda al FINAL: después de la última activa + gap.
+    // 3) La OT nueva se agenda al FINAL: después de la última activa + gap, respetando turnos.
     const ultima = await tx.ordenTrabajo.findFirst({
       where: { estado: { in: ["PENDIENTE", "EN_CURSO"] } },
       orderBy: { finTeorico: "desc" },
@@ -115,8 +115,14 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       ? { tipo: ultima.tipo, color: ultima.color }
       : { tipo: orden.tipo, color: orden.color };
     const gapSeg = tiempoCambioSeg(prevGap, { tipo: orden.tipo, color: orden.color });
-    const inicioCont = ceilAMinuto(new Date(baseFinMs + gapSeg * 1000));
-    const finCont = new Date(inicioCont.getTime() + computar(nuevaOt) * 1000);
+    const durNuevaSeg = computar(nuevaOt);
+    const candidatoContMs = ceilAMinuto(new Date(baseFinMs + gapSeg * 1000)).getTime();
+    const inicioContMs = colocarEnJornada(candidatoContMs, durNuevaSeg, {
+      ventanaDe: (t) => turnoQueContiene(turnos, t),
+      proximoInicio: (desde) => proximoTurnoDesde(turnos, desde),
+    });
+    const inicioCont = new Date(inicioContMs);
+    const finCont = new Date(inicioContMs + durNuevaSeg * 1000);
 
     const nueva = await tx.ordenTrabajo.create({
       data: {

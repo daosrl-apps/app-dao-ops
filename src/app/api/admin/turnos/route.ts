@@ -22,6 +22,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { requireSessionApi } from "@/lib/auth-guards";
 import { obtenerConfiguracionPlanta, validarTurnos } from "@/lib/turnos";
+import { reprogramarColaPendientesPorTurnos } from "@/lib/cola-sync";
 import { registrarAuditoria } from "@/lib/auditoria";
 
 const TurnoInput = z.object({
@@ -73,6 +74,13 @@ export async function PUT(req: NextRequest) {
     for (const t of parsed.data.turnos) {
       await tx.turno.create({ data: t });
     }
+    // Al guardar turnos manualmente, desactivamos cualquier bandera previa de
+    // "extender solo una vez" para que no pise la configuración al día siguiente.
+    await tx.configuracionPlanta.upsert({
+      where: { id: "default" },
+      update: { extenderActivo: false, extenderSoloUnaVez: false, extenderFecha: null },
+      create: { id: "default" },
+    });
     await registrarAuditoria(tx, {
       tipo: "EDITAR",
       entidad: "Turno",
@@ -83,5 +91,8 @@ export async function PUT(req: NextRequest) {
     return tx.turno.findMany({ orderBy: { orden: "asc" } });
   });
 
-  return NextResponse.json({ ok: true, turnos });
+  // Actualizar inmediatamente la programación del Gantt / OTs pendientes según los nuevos turnos.
+  const reprogramadas = await reprogramarColaPendientesPorTurnos(prisma);
+
+  return NextResponse.json({ ok: true, turnos, reprogramadas });
 }

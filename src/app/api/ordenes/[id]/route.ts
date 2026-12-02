@@ -13,7 +13,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { requireSessionApi } from "@/lib/auth-guards";
 import { registrarAuditoria } from "@/lib/auditoria";
-import { duracionOrdenSeg, desplazarPosteriores } from "@/lib/ordenes-edit";
+import { duracionOrdenSeg, reencadenarPosterioresEnJornada } from "@/lib/ordenes-edit";
 import { ceilAMinuto, reencadenarEnJornada, type ItemReencadenable } from "@/lib/schedule";
 import { obtenerTurnos, turnoQueContiene, proximoTurnoDesde } from "@/lib/turnos";
 import { sincronizarColaPendientesAlTiempoActual } from "@/lib/cola-sync";
@@ -208,14 +208,14 @@ export async function PATCH(
     velocidadLavado: orden.velocidadLavado,
   });
   const nuevoFin = new Date(orden.inicioTeorico.getTime() + nuevaDurSeg * 1000);
-  const deltaMs = nuevoFin.getTime() - orden.finTeorico.getTime();
+  const turnos = await obtenerTurnos();
 
   await prisma.$transaction(async (tx) => {
     await tx.ordenTrabajo.update({
       where: { id: orden.id },
       data: { cantidad: nuevaCantidad, finTeorico: nuevoFin },
     });
-    await desplazarPosteriores(tx, orden.inicioProgramado, deltaMs);
+    await reencadenarPosterioresEnJornada(tx, orden.inicioProgramado, nuevoFin, turnos, orden.id);
     await registrarAuditoria(tx, {
       tipo: "EDITAR",
       entidad: "OT",
@@ -261,35 +261,13 @@ export async function DELETE(
     );
   }
 
-  // Cantidad de tiempo que liberamos = duración total que ocupaba esta OT
-  // (incluyendo el "espacio" que reservaba en la cadena, que es su duración).
-  const liberadoMs = orden.finTeorico.getTime() - orden.inicioTeorico.getTime();
+  const turnos = await obtenerTurnos();
 
   await prisma.$transaction(async (tx) => {
     await tx.ordenTrabajo.delete({ where: { id } });
 
-    if (liberadoMs <= 0) return;
-
-    // Recompactar: todas las OTs PENDIENTE con inicio > la borrada se mueven
-    // hacia atrás por `liberadoMs`. Las EN_CURSO o FINALIZADA no se tocan.
-    const pendientesPosteriores = await tx.ordenTrabajo.findMany({
-      where: {
-        estado: "PENDIENTE",
-        inicioProgramado: { gt: orden.inicioProgramado },
-      },
-      select: { id: true, inicioProgramado: true, inicioTeorico: true, finTeorico: true },
-    });
-
-    for (const p of pendientesPosteriores) {
-      await tx.ordenTrabajo.update({
-        where: { id: p.id },
-        data: {
-          inicioProgramado: new Date(p.inicioProgramado.getTime() - liberadoMs),
-          inicioTeorico: new Date(p.inicioTeorico.getTime() - liberadoMs),
-          finTeorico: new Date(p.finTeorico.getTime() - liberadoMs),
-        },
-      });
-    }
+    // Recompactar todas las OTs PENDIENTE posteriores respetando la jornada de Turnos.
+    await reencadenarPosterioresEnJornada(tx, orden.inicioProgramado, orden.inicioProgramado, turnos);
   });
 
   await registrarAuditoria(prisma, {

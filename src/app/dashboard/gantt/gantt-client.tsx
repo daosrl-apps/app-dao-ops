@@ -5,6 +5,12 @@ import { useRouter } from "next/navigation";
 import { ChevronDown, ChevronUp, Droplets, Paintbrush, ZoomIn, ZoomOut } from "lucide-react";
 import { formatFecha, formatFechaHora } from "@/lib/utils";
 
+export interface GanttTurno {
+  horaInicio: number;
+  minutoInicio: number;
+  duracionMin: number;
+}
+
 export interface GanttOT {
   id: string;
   numero: number;
@@ -53,7 +59,13 @@ const HORA_MS = 3_600_000;
 /// Ventana por defecto: 24 h hacia atrás + 24 h hacia adelante, con "ahora" en el medio.
 const VENTANA_DEFAULT_SEMI_MS = 24 * HORA_MS;
 
-export function GanttClient({ items }: { items: GanttOT[] }) {
+export function GanttClient({
+  items,
+  turnos = [],
+}: {
+  items: GanttOT[];
+  turnos?: GanttTurno[];
+}) {
   const router = useRouter();
   const [px, setPx] = React.useState(PX_DEFAULT);
   const [verProyectado, setVerProyectado] = React.useState(true);
@@ -256,6 +268,9 @@ export function GanttClient({ items }: { items: GanttOT[] }) {
   const nowX =
     now != null && now >= min.getTime() && now <= max.getTime() ? xDe(now) : null;
 
+  // Franjas de fábrica cerrada según Turnos (sombreadas en el fondo del Gantt)
+  const franjasCerradas = calcularFranjasCerradas(turnos, min, max, winA, winB, xDe);
+
   const dateHeaderH = isPhone ? 18 : 28;
   const hourHeaderH = isPhone ? 18 : 26;
 
@@ -410,6 +425,14 @@ export function GanttClient({ items }: { items: GanttOT[] }) {
                   className="relative overflow-hidden border-b border-slate-100"
                   style={{ width: trackW }}
                 >
+                  {franjasCerradas.map((f, fi) => (
+                    <div
+                      key={"cerr" + fi}
+                      className="absolute top-0 h-full bg-slate-200/60 pointer-events-none"
+                      style={{ left: f.x, width: f.w }}
+                      title="Fuera de turno (fábrica cerrada)"
+                    />
+                  ))}
                   {ticks.map((t, i) => (
                     <div
                       key={i}
@@ -524,6 +547,12 @@ export function GanttClient({ items }: { items: GanttOT[] }) {
           <span className="inline-block h-3.5 w-0.5 bg-amber-500" />
           Cambio de día
         </span>
+        {franjasCerradas.length > 0 && (
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-block h-2.5 w-4 sm:h-3 sm:w-5 rounded-sm bg-slate-200 border border-slate-300" />
+            Fuera de turno
+          </span>
+        )}
       </div>
     </>
   );
@@ -720,4 +749,68 @@ function clampVentana(
   }
   if (s < fullMin) s = fullMin;
   return { start: s, end: e };
+}
+
+function calcularFranjasCerradas(
+  turnos: GanttTurno[],
+  min: Date,
+  max: Date,
+  winA: number,
+  winB: number,
+  xDe: (ms: number) => number,
+): { x: number; w: number }[] {
+  if (!turnos || turnos.length === 0) return [];
+  const totalMin = turnos.reduce((acc, t) => acc + t.duracionMin, 0);
+  if (totalMin >= 24 * 60) return [];
+
+  const abiertas: { start: number; end: number }[] = [];
+  const diaCursor = inicioDia(min);
+  diaCursor.setDate(diaCursor.getDate() - 1);
+  const diaFin = inicioDia(max);
+  diaFin.setDate(diaFin.getDate() + 2);
+
+  while (diaCursor.getTime() <= diaFin.getTime()) {
+    for (const t of turnos) {
+      const s = new Date(
+        diaCursor.getFullYear(),
+        diaCursor.getMonth(),
+        diaCursor.getDate(),
+        t.horaInicio,
+        t.minutoInicio,
+        0,
+        0,
+      ).getTime();
+      abiertas.push({ start: s, end: s + t.duracionMin * 60_000 });
+    }
+    diaCursor.setDate(diaCursor.getDate() + 1);
+  }
+  abiertas.sort((a, b) => a.start - b.start);
+  const merged: { start: number; end: number }[] = [];
+  for (const a of abiertas) {
+    const last = merged[merged.length - 1];
+    if (last && last.end >= a.start) {
+      if (a.end > last.end) last.end = a.end;
+    } else {
+      merged.push({ ...a });
+    }
+  }
+
+  const cerradas: { x: number; w: number }[] = [];
+  let cur = winA;
+  for (const m of merged) {
+    if (m.end <= cur) continue;
+    if (m.start >= winB) break;
+    if (m.start > cur) {
+      const x1 = xDe(cur);
+      const x2 = xDe(Math.min(m.start, winB));
+      if (x2 > x1) cerradas.push({ x: x1, w: x2 - x1 });
+    }
+    cur = Math.max(cur, m.end);
+  }
+  if (cur < winB) {
+    const x1 = xDe(cur);
+    const x2 = xDe(winB);
+    if (x2 > x1) cerradas.push({ x: x1, w: x2 - x1 });
+  }
+  return cerradas;
 }

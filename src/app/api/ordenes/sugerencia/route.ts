@@ -23,6 +23,7 @@ import { prisma } from "@/lib/db";
 import { requireSessionApi } from "@/lib/auth-guards";
 import { ceilAMinuto } from "@/lib/schedule";
 import { sincronizarColaPendientesAlTiempoActual } from "@/lib/cola-sync";
+import { obtenerTurnos, turnoQueContiene, proximoTurnoDesde } from "@/lib/turnos";
 
 export async function GET(req: NextRequest) {
   const auth = await requireSessionApi(["SUPERVISOR", "ADMIN"]);
@@ -76,11 +77,22 @@ export async function GET(req: NextRequest) {
     }));
 
   const now = new Date();
+  const turnos = await obtenerTurnos();
+
+  const ajustarATurno = (fecha: Date): { fecha: Date; saltoTurno: boolean } => {
+    if (turnoQueContiene(turnos, fecha)) {
+      return { fecha, saltoTurno: false };
+    }
+    const proximo = proximoTurnoDesde(turnos, fecha);
+    return proximo ? { fecha: proximo, saltoTurno: true } : { fecha, saltoTurno: false };
+  };
 
   if (!ultima) {
+    const aj = ajustarATurno(ceilAMinuto(now));
     return NextResponse.json({
-      sugerido: now.toISOString(),
+      sugerido: aj.fecha.toISOString(),
       minimo: now.toISOString(),
+      saltoTurno: aj.saltoTurno,
       gapSeg: 0,
       razon: "sin_orden_previa",
       ordenAnterior: null,
@@ -88,11 +100,13 @@ export async function GET(req: NextRequest) {
   }
 
   const esActiva = !!ultimaActiva;
-  const minimo = esActiva ? ceilAMinuto(ultimaActiva.finTeorico) : now;
+  const minimo = esActiva ? ceilAMinuto(ultimaActiva.finTeorico) : ceilAMinuto(now);
+  const aj = ajustarATurno(minimo);
 
   return NextResponse.json({
-    sugerido: minimo.toISOString(),
+    sugerido: aj.fecha.toISOString(),
     minimo: minimo.toISOString(),
+    saltoTurno: aj.saltoTurno,
     gapSeg: 0,
     razon: esActiva ? "con_orden_previa" : "sin_orden_activa",
     ordenAnterior: {

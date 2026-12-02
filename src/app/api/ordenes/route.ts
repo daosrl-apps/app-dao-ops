@@ -70,6 +70,7 @@ const Body = z.object({
     .nullable()
     .optional(),
   forzarCompleto: z.boolean().optional(),
+  moverAlProximoTurno: z.boolean().optional(),
 });
 
 export async function GET() {
@@ -252,12 +253,18 @@ export async function POST(req: NextRequest) {
   const duracionSegOriginal = computar(data.cantidad);
   const evaluacion = evaluarOrdenContraTurno(turnos, inicio, duracionSegOriginal);
 
-  if (!evaluacion.entra && !data.split && !data.forzarCompleto) {
+  if (
+    !evaluacion.entra &&
+    !data.split &&
+    !data.forzarCompleto &&
+    !data.moverAlProximoTurno
+  ) {
     const fraccion = duracionSegOriginal > 0 ? evaluacion.fitSeg / duracionSegOriginal : 0;
     const sugerencia = Math.max(0, Math.min(data.cantidad - 1, Math.floor(data.cantidad * fraccion)));
     return NextResponse.json(
       {
         needsSplit: true,
+        fueraDeTurno: evaluacion.fitSeg === 0,
         fitSeg: evaluacion.fitSeg,
         restoSeg: evaluacion.restoSeg,
         finTurno: evaluacion.finTurno.toISOString(),
@@ -266,6 +273,45 @@ export async function POST(req: NextRequest) {
       },
       { status: 200 },
     );
+  }
+
+  // Pasar completa al inicio del próximo turno habilitado
+  if (!evaluacion.entra && data.moverAlProximoTurno) {
+    const inicioProximo = evaluacion.proximoInicio;
+    const orden = await prisma.ordenTrabajo.create({
+      data: {
+        articuloId: articulo.id,
+        tipo: data.tipo,
+        color: data.color,
+        cantidad: data.cantidad,
+        piezasPorPercha: ordenPiezasPorPercha,
+        velocidadLavado: ordenVelocidadLinea,
+        configPerchas: articulo.configPerchas ?? null,
+        minutosGanchera: data.minutosGanchera ?? 0,
+        minutosColor: data.minutosColor ?? 0,
+        inicioProgramado: inicioProximo,
+        inicioTeorico: inicioProximo,
+        finTeorico: new Date(inicioProximo.getTime() + duracionSegOriginal * 1000),
+        creadoPorId: auth.claims.sub,
+      },
+      include: { articulo: { include: { cliente: true } } },
+    });
+
+    await registrarAuditoria(prisma, {
+      tipo: "CREAR",
+      entidad: "OT",
+      entidadId: orden.id,
+      resumen: `Creó la OT #${orden.numero} (${data.tipo}, ${data.cantidad} pzs) en el próximo turno`,
+      detalle: {
+        tipo: data.tipo,
+        cantidad: data.cantidad,
+        color: data.color,
+        inicioProgramado: inicioProximo.toISOString(),
+      },
+      usuario: { id: auth.claims.sub, name: auth.claims.name },
+    });
+
+    return NextResponse.json({ ok: true, orden }, { status: 201 });
   }
 
   // Hay split → crear padre (hoy) + continuación (mañana).
