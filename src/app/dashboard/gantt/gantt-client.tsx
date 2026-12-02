@@ -256,8 +256,8 @@ export function GanttClient({ items }: { items: GanttOT[] }) {
   const nowX =
     now != null && now >= min.getTime() && now <= max.getTime() ? xDe(now) : null;
 
-  const dateHeaderH = isPhone ? 22 : 28;
-  const hourHeaderH = isPhone ? 20 : 26;
+  const dateHeaderH = isPhone ? 18 : 28;
+  const hourHeaderH = isPhone ? 18 : 26;
 
   return (
     <>
@@ -291,16 +291,20 @@ export function GanttClient({ items }: { items: GanttOT[] }) {
         ref={scrollRef}
         className="overflow-auto rounded-xl sm:rounded-2xl bg-white shadow-sm border border-slate-200"
         style={{
-          maxHeight: isPhone ? "calc(100dvh - 54px)" : "75vh",
+          maxHeight: isPhone
+            ? mostrarControlesMobile
+              ? "calc(100dvh - 140px)"
+              : "calc(100dvh - 52px)"
+            : "75vh",
         }}
       >
         <div style={{ width: labelW + trackW }}>
-          {/* Encabezado: en escritorio queda sticky; en teléfono se desplaza al hacer scroll vertical para no tapar la pantalla */}
-          <div className={isPhone ? "bg-slate-50" : "sticky top-0 z-30 bg-slate-50"}>
+          {/* Encabezado: siempre fijo arriba (incluso en teléfono horizontal) para ver la hora al bajar a las últimas órdenes */}
+          <div className="sticky top-0 z-30 bg-slate-50 shadow-[0_1px_0_rgba(226,232,240,1)]">
             {/* Fila de fecha */}
             <div className="flex border-b border-slate-200">
               <div
-                className="sticky left-0 z-10 flex items-center bg-slate-50 border-r border-slate-200 px-2 sm:px-3 text-[10px] sm:text-xs font-bold uppercase tracking-wide text-slate-500"
+                className="sticky left-0 z-20 flex items-center bg-slate-50 border-r border-slate-200 px-2 sm:px-3 text-[10px] sm:text-xs font-bold uppercase tracking-wide text-slate-500"
                 style={{ width: labelW, minWidth: labelW, height: dateHeaderH }}
               >
                 Producto / Piezas
@@ -335,7 +339,7 @@ export function GanttClient({ items }: { items: GanttOT[] }) {
             {/* Fila de hora */}
             <div className="flex border-b border-slate-200">
               <div
-                className="sticky left-0 z-10 bg-slate-50 border-r border-slate-200"
+                className="sticky left-0 z-20 bg-slate-50 border-r border-slate-200"
                 style={{ width: labelW, minWidth: labelW, height: hourHeaderH }}
               />
               <div className="relative" style={{ width: trackW, height: hourHeaderH }}>

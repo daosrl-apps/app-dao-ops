@@ -1,7 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { Pencil, Scissors, X } from "lucide-react";
+import { Clock, Pencil, Scissors, X } from "lucide-react";
+import { Time24Input } from "@/components/ui/time-24-input";
 
 /** Campos mínimos que el modal de edición necesita de una OT. */
 export interface OrdenEditable {
@@ -11,15 +12,15 @@ export interface OrdenEditable {
   tipo: "LAVADO" | "PINTURA";
   color: string;
   cantidad: number;
+  inicioProgramado?: string;
+  inicioTeorico?: string;
+  inicioReal?: string | null;
 }
 
 /**
- * Modal de edición de una OT: primero ofrece "Dividir en 2" o "Corregir cantidad
- * total". Si la OT está EN_CURSO, pide cuántas piezas ya se hicieron para acotar
- * la operación a las pendientes. Al dividir, la OT nueva se agenda al final.
- *
- * Se usa tanto en el listado (`ordenes-list-client`) como en el detalle de una
- * OT (`editar-ot-button`).
+ * Modal de edición de una OT: ofrece "Dividir en 2", "Corregir cantidad total"
+ * o "Cambiar horario de inicio". Si la OT está EN_CURSO, pide cuántas piezas ya
+ * se hicieron para dividir/corregir cantidad.
  */
 export function EditarOTModal({
   orden,
@@ -35,11 +36,23 @@ export function EditarOTModal({
   const verboPasado = esPintura ? "pintaron" : "lavaron"; // "se pintaron / lavaron"
   const verboInf = esPintura ? "pintar" : "lavar"; // "faltan pintar / lavar"
 
-  const [modo, setModo] = React.useState<"menu" | "split" | "correct">("menu");
+  const [modo, setModo] = React.useState<"menu" | "split" | "correct" | "horario">("menu");
   // Piezas ya hechas (solo EN_CURSO). String para manejar el input vacío.
   const [hechasStr, setHechasStr] = React.useState("0");
   const [guardando, setGuardando] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+
+  // --- Cambiar horario de inicio (formato estricto 24 hs) ---
+  const fechaBase = React.useMemo(() => {
+    const iso = enCurso
+      ? (orden.inicioReal ?? orden.inicioProgramado ?? orden.inicioTeorico)
+      : (orden.inicioProgramado ?? orden.inicioTeorico);
+    return iso ? new Date(iso) : new Date();
+  }, [enCurso, orden.inicioReal, orden.inicioProgramado, orden.inicioTeorico]);
+
+  const [fechaInicio, setFechaInicio] = React.useState(() => toYMD(fechaBase));
+  const [horaInicio, setHoraInicio] = React.useState(() => toHHMM(fechaBase));
+  const [reacomodarPosteriores, setReacomodarPosteriores] = React.useState(true);
 
   const hechas = clampInt(hechasStr, 0, orden.cantidad - 1);
   // Piezas pendientes sobre las que operan dividir/corregir.
@@ -101,6 +114,34 @@ export function EditarOTModal({
     setError(typeof data.error === "string" ? data.error : "No se pudo corregir la cantidad.");
   };
 
+  const cambiarHorario = async () => {
+    setError(null);
+    const [y, m, d] = fechaInicio.split("-").map(Number);
+    const [h, mi] = horaInicio.split(":").map(Number);
+    if ([y, m, d, h, mi].some((n) => !Number.isFinite(n))) {
+      setError("Ingresá una fecha y hora válidas.");
+      return;
+    }
+    const nuevaFecha = new Date(y, m - 1, d, h, mi, 0, 0);
+    if (Number.isNaN(nuevaFecha.getTime())) {
+      setError("Fecha u hora inválida.");
+      return;
+    }
+    setGuardando(true);
+    const res = await fetch(`/api/ordenes/${orden.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        inicioProgramado: nuevaFecha.toISOString(),
+        reacomodarPosteriores,
+      }),
+    });
+    setGuardando(false);
+    if (res.ok) return onDone();
+    const data = await res.json().catch(() => ({}));
+    setError(typeof data.error === "string" ? data.error : "No se pudo actualizar el horario.");
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 p-0 sm:p-4"
@@ -125,8 +166,8 @@ export function EditarOTModal({
           </button>
         </div>
 
-        {/* Piezas ya hechas (solo EN_CURSO) — acota las operaciones a lo pendiente. */}
-        {enCurso && modo !== "menu" && (
+        {/* Piezas ya hechas (solo EN_CURSO en dividir/corregir cantidad). */}
+        {enCurso && (modo === "split" || modo === "correct") && (
           <label className="mb-4 block">
             <span className="text-sm font-bold text-slate-700">
               ¿Cuántas piezas se {verboPasado} ya?
@@ -170,6 +211,22 @@ export function EditarOTModal({
                 <span className="block font-black text-slate-900">Corregir cantidad total</span>
                 <span className="block text-sm text-slate-600">
                   Ajustá cuántas piezas tiene la OT.
+                </span>
+              </span>
+            </button>
+            <button
+              onClick={() => setModo("horario")}
+              className="flex w-full items-center gap-3 rounded-2xl border-2 border-sky-200 bg-sky-50 p-4 text-left hover:bg-sky-100"
+            >
+              <Clock className="h-6 w-6 shrink-0 text-sky-700" />
+              <span>
+                <span className="block font-black text-sky-900">
+                  {enCurso ? "Modificar horario de inicio real" : "Modificar horario de inicio"}
+                </span>
+                <span className="block text-sm text-sky-700">
+                  {enCurso
+                    ? "Corregí la fecha y hora en que comenzó esta OT (24 hs)."
+                    : "Reprogramá la fecha y hora de inicio de esta OT (24 hs)."}
                 </span>
               </span>
             </button>
@@ -245,9 +302,62 @@ export function EditarOTModal({
             </div>
           </div>
         )}
+
+        {modo === "horario" && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block">
+                <span className="text-sm font-bold text-slate-700">Fecha de inicio</span>
+                <input
+                  type="date"
+                  value={fechaInicio}
+                  onChange={(e) => setFechaInicio(e.target.value)}
+                  className="mt-1 h-12 w-full rounded-xl border-2 border-slate-200 px-3 text-base font-bold tabular-nums focus:border-[#1627b1] focus:outline-none"
+                />
+              </label>
+              <div className="block">
+                <span className="text-sm font-bold text-slate-700">Hora (24 hs)</span>
+                <Time24Input
+                  value={horaInicio}
+                  onChange={setHoraInicio}
+                  className="mt-1 h-12 text-lg border-2 border-slate-200"
+                />
+              </div>
+            </div>
+
+            <label className="flex items-start gap-2.5 rounded-xl bg-slate-50 border border-slate-200 p-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={reacomodarPosteriores}
+                onChange={(e) => setReacomodarPosteriores(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#1627b1]"
+              />
+              <span className="text-xs text-slate-700 leading-snug">
+                <b>Reacomodar también las órdenes pendientes siguientes</b> para que queden
+                encadenadas detrás del nuevo horario sin superponerse.
+              </span>
+            </label>
+
+            {error && <ErrorMsg msg={error} />}
+            <div className="flex gap-2">
+              <BotonSecundario onClick={() => setModo("menu")}>Volver</BotonSecundario>
+              <BotonPrimario onClick={cambiarHorario} disabled={guardando}>
+                {guardando ? "Guardando…" : "Guardar horario"}
+              </BotonPrimario>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
+}
+
+function toYMD(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function toHHMM(d: Date): string {
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
 /** Parsea un entero del input acotándolo a [min, max]; vacío/NaN → min. */

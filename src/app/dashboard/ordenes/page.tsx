@@ -2,12 +2,14 @@ import Link from "next/link";
 import { Plus } from "lucide-react";
 import { prisma } from "@/lib/db";
 import { requireSession } from "@/lib/auth-guards";
+import { sincronizarColaPendientesAlTiempoActual } from "@/lib/cola-sync";
 import { OrdenesListClient, type OrdenView } from "./ordenes-list-client";
 
 export const dynamic = "force-dynamic";
 
 export default async function OrdenesListPage() {
   const claims = await requireSession(["SUPERVISOR", "ADMIN", "OPERARIO"]);
+  await sincronizarColaPendientesAlTiempoActual(prisma);
 
   // Activas (pendientes/en curso) sin límite para que la cola de trabajo nunca
   // se trunque; historial (finalizadas/canceladas) acotado a las 200 más
@@ -41,6 +43,7 @@ export default async function OrdenesListPage() {
     color: o.color,
     cantidad: o.cantidad,
     cantidadCompletada: o.cantidadCompletada,
+    inicioProgramado: o.inicioProgramado.toISOString(),
     inicioTeorico: o.inicioTeorico.toISOString(),
     finTeorico: o.finTeorico.toISOString(),
     inicioReal: o.inicioReal?.toISOString() ?? null,

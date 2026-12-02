@@ -320,7 +320,7 @@ export interface VentanaResolver {
  *  - Si la OT es más larga que cualquier ventana → arranca al abrir y se acepta
  *    el overflow (mejor esfuerzo; no se puede hacer mejor sin partirla).
  */
-function colocarEnJornada(
+export function colocarEnJornada(
   inicioMs: number,
   duracionSeg: number,
   resolver: VentanaResolver,

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { formatFecha, formatFechaHora } from "@/lib/utils";
+import { formatFecha, formatHora, formatFechaHora } from "@/lib/utils";
 
 // Las fechas se construyen al mediodía local para que el día/hora sean
 // independientes de la zona horaria del runner (CI corre en UTC, la PC en ART):
@@ -15,11 +15,17 @@ describe("formatFecha", () => {
   });
 });
 
+describe("formatHora", () => {
+  it("formatea siempre en 24 hs sin AM/PM", () => {
+    expect(formatHora(new Date(2026, 5, 9, 0, 5))).toBe("00:05");
+    expect(formatHora(new Date(2026, 5, 9, 14, 30))).toBe("14:30");
+    expect(formatHora(new Date(2026, 5, 9, 23, 59))).toBe("23:59");
+  });
+});
+
 describe("formatFechaHora", () => {
-  it("formatea como 'dd/mm/aa ' + hora (12h o 24h según la plataforma)", () => {
-    const s = formatFechaHora(new Date(2026, 5, 9, 14, 30));
-    expect(s.startsWith("09/06/26 ")).toBe(true);
-    // No fijamos 12h vs 24h (depende del ICU del runner), solo HH:MM con :30.
-    expect(s).toMatch(/\d{1,2}:30/);
+  it("formatea como 'dd/mm/aa HH:MM' en formato 24 hs", () => {
+    expect(formatFechaHora(new Date(2026, 5, 9, 14, 30))).toBe("09/06/26 14:30");
+    expect(formatFechaHora(new Date(2026, 5, 9, 0, 15))).toBe("09/06/26 00:15");
   });
 });

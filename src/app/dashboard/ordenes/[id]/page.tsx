@@ -115,6 +115,9 @@ export default async function OrdenDetailPage({
               tipo: ot.tipo,
               color: ot.color,
               cantidad: ot.cantidad,
+              inicioProgramado: ot.inicioProgramado.toISOString(),
+              inicioTeorico: ot.inicioTeorico.toISOString(),
+              inicioReal: ot.inicioReal?.toISOString() ?? null,
             }}
           />
         </div>

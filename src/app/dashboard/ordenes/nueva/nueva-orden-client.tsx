@@ -20,7 +20,8 @@ import { AlertTriangle, Check, Clock, Droplets, Paintbrush, X } from "lucide-rea
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
-import { formatFechaHora as fmtFechaHoraUtil } from "@/lib/utils";
+import { Time24Input } from "@/components/ui/time-24-input";
+import { formatFechaHora as fmtFechaHoraUtil, formatHora as fmtHoraUtil } from "@/lib/utils";
 import { PIEZAS_POR_PERCHA_OPTIONS } from "@/lib/linea";
 
 type Tipo = "LAVADO" | "PINTURA";
@@ -674,7 +675,7 @@ export function NuevaOrdenClient() {
         </div>
 
         <div className="border-t border-slate-200 pt-5">
-          <p className="text-sm font-medium text-slate-700 mb-2">Horario de inicio</p>
+          <p className="text-sm font-medium text-slate-700 mb-2">Horario de inicio (24 hs)</p>
           <div className="grid grid-cols-2 gap-3">
             <Input
               type="date"
@@ -682,10 +683,9 @@ export function NuevaOrdenClient() {
               onChange={(e) => setInicioFecha(e.target.value)}
               className="h-14 text-lg"
             />
-            <Input
-              type="time"
+            <Time24Input
               value={inicioHora}
-              onChange={(e) => setInicioHora(e.target.value)}
+              onChange={setInicioHora}
               className="h-14 text-lg"
             />
           </div>
@@ -1207,7 +1207,7 @@ function pad(n: number) {
   return n.toString().padStart(2, "0");
 }
 function formatHora(d: Date) {
-  return d.toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" });
+  return fmtHoraUtil(d);
 }
 function formatFechaHora(d: Date) {
   return fmtFechaHoraUtil(d);

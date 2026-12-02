@@ -23,6 +23,7 @@ import {
   X,
 } from "lucide-react";
 import { type LineaSnapshot, type LineaOrden, type LineaAgenda, formatPiezasPorPercha } from "@/lib/linea";
+import { formatHora } from "@/lib/utils";
 
 const POLL_MS = 2000;
 
@@ -725,13 +726,9 @@ function EditarMinutosDialog({
   );
 }
 
-/** Hora HH:MM en zona horaria de Argentina (independiente del reloj del móvil). */
+/** Hora HH:MM (24 hs) en zona horaria de Argentina (independiente del reloj del móvil). */
 function horaCorta(iso: string) {
-  return new Date(iso).toLocaleTimeString("es-AR", {
-    hour: "2-digit",
-    minute: "2-digit",
-    timeZone: "America/Argentina/Buenos_Aires",
-  });
+  return formatHora(iso, "America/Argentina/Buenos_Aires");
 }
 
 /** Panel de solo lectura con las OTs de hoy y mañana, pensado para el móvil. */

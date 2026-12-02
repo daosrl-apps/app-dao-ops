@@ -22,10 +22,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireSessionApi } from "@/lib/auth-guards";
 import { ceilAMinuto } from "@/lib/schedule";
+import { sincronizarColaPendientesAlTiempoActual } from "@/lib/cola-sync";
 
 export async function GET(req: NextRequest) {
   const auth = await requireSessionApi(["SUPERVISOR", "ADMIN"]);
   if ("response" in auth) return auth.response;
+
+  await sincronizarColaPendientesAlTiempoActual(prisma);
 
   const { searchParams } = new URL(req.url);
   const tipo = searchParams.get("tipo");

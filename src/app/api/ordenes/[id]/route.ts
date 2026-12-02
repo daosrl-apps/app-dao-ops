@@ -14,28 +14,29 @@ import { prisma } from "@/lib/db";
 import { requireSessionApi } from "@/lib/auth-guards";
 import { registrarAuditoria } from "@/lib/auditoria";
 import { duracionOrdenSeg, desplazarPosteriores } from "@/lib/ordenes-edit";
+import { ceilAMinuto, reencadenarEnJornada, type ItemReencadenable } from "@/lib/schedule";
+import { obtenerTurnos, turnoQueContiene, proximoTurnoDesde } from "@/lib/turnos";
+import { sincronizarColaPendientesAlTiempoActual } from "@/lib/cola-sync";
+import { formatFechaHora } from "@/lib/utils";
 
 /**
  * PATCH /api/ordenes/[id]
  *
- * Corrige la cantidad total de una OT (PENDIENTE o EN_CURSO). SUPERVISOR/ADMIN.
- *
- * Body:
- *   {
- *     piezasHechas?: number,  // ya pintadas/lavadas (solo EN_CURSO). 0 si PENDIENTE.
- *     cantidad: number,       // nueva cantidad TOTAL de la OT (>= 1)
- *   }
- *
- * Reglas:
- *  - Si la OT está EN_CURSO, la nueva cantidad no puede ser menor que las
- *    piezas ya hechas (no se puede "despintar").
- *  - Recalcula el fin teórico y recompacta la cola PENDIENTE posterior por el
- *    delta de duración (igual que el borrado / la división).
+ * Permite editar una OT (PENDIENTE o EN_CURSO). SUPERVISOR/ADMIN.
+ * Soporta:
+ *  - Corregir la cantidad total (`cantidad` + opcional `piezasHechas`).
+ *  - Modificar el horario de inicio (`inicioProgramado` + opcional `reacomodarPosteriores`).
  */
-const PatchBody = z.object({
-  piezasHechas: z.number().int().min(0).optional(),
-  cantidad: z.number().int().positive(),
-});
+const PatchBody = z
+  .object({
+    piezasHechas: z.number().int().min(0).optional(),
+    cantidad: z.number().int().positive().optional(),
+    inicioProgramado: z.string().datetime().optional(),
+    reacomodarPosteriores: z.boolean().optional().default(true),
+  })
+  .refine((d) => d.cantidad !== undefined || d.inicioProgramado !== undefined, {
+    message: "Debe indicar cantidad o inicioProgramado",
+  });
 
 export async function PATCH(
   req: NextRequest,
@@ -49,7 +50,6 @@ export async function PATCH(
   if (!parsed.success) {
     return NextResponse.json({ error: "Datos inválidos" }, { status: 400 });
   }
-  const { cantidad: nuevaCantidad } = parsed.data;
 
   const orden = await prisma.ordenTrabajo.findUnique({
     where: { id },
@@ -58,11 +58,135 @@ export async function PATCH(
   if (!orden) return NextResponse.json({ error: "OT no encontrada" }, { status: 404 });
   if (orden.estado !== "PENDIENTE" && orden.estado !== "EN_CURSO") {
     return NextResponse.json(
-      { error: "Solo se puede corregir una OT pendiente o en curso." },
+      { error: "Solo se puede editar una OT pendiente o en curso." },
       { status: 400 },
     );
   }
 
+  // --- Modo 1: Cambio de horario de inicio ---
+  if (parsed.data.inicioProgramado !== undefined) {
+    const nuevoInicio = new Date(parsed.data.inicioProgramado);
+    const reacomodar = parsed.data.reacomodarPosteriores !== false;
+
+    if (orden.estado === "EN_CURSO") {
+      await prisma.$transaction(async (tx) => {
+        await tx.ordenTrabajo.update({
+          where: { id: orden.id },
+          data: { inicioReal: nuevoInicio },
+        });
+        await registrarAuditoria(tx, {
+          tipo: "EDITAR",
+          entidad: "OT",
+          entidadId: orden.id,
+          resumen: `Cambió el inicio real de la OT #${orden.numero} a ${formatFechaHora(nuevoInicio)}`,
+          detalle: {
+            ordenNumero: orden.numero,
+            inicioRealAnterior: orden.inicioReal?.toISOString() ?? null,
+            inicioRealNuevo: nuevoInicio.toISOString(),
+          },
+          usuario: { id: auth.claims.sub, name: auth.claims.name },
+        });
+      });
+
+      if (reacomodar) {
+        await sincronizarColaPendientesAlTiempoActual(prisma, { force: true });
+      }
+      return NextResponse.json({ ok: true });
+    }
+
+    // OT PENDIENTE: mueve inicioProgramado/inicioTeorico/finTeorico conservando su duración
+    const duracionMs = Math.max(
+      60_000,
+      orden.finTeorico.getTime() - orden.inicioTeorico.getTime(),
+    );
+    const nuevoFin = new Date(nuevoInicio.getTime() + duracionMs);
+    const turnos = reacomodar ? await obtenerTurnos() : [];
+
+    await prisma.$transaction(async (tx) => {
+      await tx.ordenTrabajo.update({
+        where: { id: orden.id },
+        data: {
+          inicioProgramado: nuevoInicio,
+          inicioTeorico: nuevoInicio,
+          finTeorico: nuevoFin,
+        },
+      });
+
+      if (reacomodar) {
+        const posteriores = await tx.ordenTrabajo.findMany({
+          where: {
+            estado: "PENDIENTE",
+            id: { not: orden.id },
+            OR: [
+              { inicioProgramado: { gt: orden.inicioProgramado } },
+              {
+                inicioProgramado: orden.inicioProgramado,
+                numero: { gt: orden.numero },
+              },
+            ],
+          },
+          orderBy: [{ inicioProgramado: "asc" }, { numero: "asc" }],
+          select: {
+            id: true,
+            tipo: true,
+            color: true,
+            inicioTeorico: true,
+            finTeorico: true,
+            minutosGanchera: true,
+            minutosColor: true,
+          },
+        });
+
+        if (posteriores.length > 0) {
+          const primeraGapSeg =
+            ((posteriores[0].minutosGanchera ?? 0) + (posteriores[0].minutosColor ?? 0)) * 60;
+          const ancla = ceilAMinuto(new Date(nuevoFin.getTime() + primeraGapSeg * 1000));
+
+          const items: ItemReencadenable[] = posteriores.map((p) => ({
+            tipo: p.tipo,
+            color: p.color,
+            gapSeg: ((p.minutosGanchera ?? 0) + (p.minutosColor ?? 0)) * 60,
+            duracionSeg: Math.max(
+              60,
+              Math.round((p.finTeorico.getTime() - p.inicioTeorico.getTime()) / 1000),
+            ),
+          }));
+
+          const plan = reencadenarEnJornada(items, ancla, {
+            ventanaDe: (t) => turnoQueContiene(turnos, t),
+            proximoInicio: (desde) => proximoTurnoDesde(turnos, desde),
+          });
+
+          for (let i = 0; i < posteriores.length; i++) {
+            const { inicio, fin } = plan[i];
+            await tx.ordenTrabajo.update({
+              where: { id: posteriores[i].id },
+              data: { inicioProgramado: inicio, inicioTeorico: inicio, finTeorico: fin },
+            });
+          }
+        }
+      }
+
+      await registrarAuditoria(tx, {
+        tipo: "EDITAR",
+        entidad: "OT",
+        entidadId: orden.id,
+        resumen: `Cambió el horario de inicio de la OT #${orden.numero}: ${formatFechaHora(orden.inicioProgramado)} → ${formatFechaHora(nuevoInicio)}`,
+        detalle: {
+          ordenNumero: orden.numero,
+          inicioAnterior: orden.inicioProgramado.toISOString(),
+          inicioNuevo: nuevoInicio.toISOString(),
+          reacomodarPosteriores: reacomodar,
+        },
+        usuario: { id: auth.claims.sub, name: auth.claims.name },
+      });
+    });
+
+    return NextResponse.json({ ok: true });
+  }
+
+  // --- Modo 2: Corrección de cantidad total ---
+  const nuevaCantidad = parsed.data.cantidad!;
   const piezasHechas = orden.estado === "EN_CURSO" ? (parsed.data.piezasHechas ?? 0) : 0;
   if (nuevaCantidad < piezasHechas) {
     return NextResponse.json(

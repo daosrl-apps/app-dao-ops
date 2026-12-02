@@ -16,7 +16,7 @@ import {
   Trash2,
   XCircle,
 } from "lucide-react";
-import { formatFecha } from "@/lib/utils";
+import { formatFecha, formatHora } from "@/lib/utils";
 import { EditarOTModal } from "./editar-ot-modal";
 
 export interface OrdenView {
@@ -27,6 +27,7 @@ export interface OrdenView {
   color: string;
   cantidad: number;
   cantidadCompletada: number;
+  inicioProgramado: string;
   inicioTeorico: string;
   finTeorico: string;
   inicioReal: string | null;
@@ -365,6 +366,17 @@ function OrdenRow({
               <span className="text-slate-400">real:</span>{" "}
               {formatRango(o.inicioReal ?? o.inicioTeorico, o.finReal)}
             </p>
+          ) : o.estado === "EN_CURSO" && o.inicioReal ? (
+            <p className="text-sm font-medium text-blue-700">
+              <span className="text-blue-500">inició:</span>{" "}
+              {formatRango(
+                o.inicioReal,
+                new Date(
+                  new Date(o.inicioReal).getTime() +
+                    Math.max(60_000, new Date(o.finTeorico).getTime() - new Date(o.inicioTeorico).getTime()),
+                ).toISOString(),
+              )}
+            </p>
           ) : (
             <p className="text-sm font-medium text-slate-700">
               {formatRango(o.inicioTeorico, o.finTeorico)}
@@ -473,12 +485,12 @@ function mismoDia(aISO: string, bISO: string): boolean {
   );
 }
 
-/** Formatea el rango inicio→fin. Si es el mismo día, omite la fecha del fin. */
+/** Formatea el rango inicio→fin en formato 24 hs. Si es el mismo día, omite la fecha del fin. */
 function formatRango(inicioISO: string, finISO: string): string {
   const inicio = new Date(inicioISO);
   const fin = new Date(finISO);
   const fecha = (d: Date) => formatFecha(d);
-  const hora = (d: Date) => d.toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" });
+  const hora = (d: Date) => formatHora(d);
   const mismoDia =
     inicio.getFullYear() === fin.getFullYear() &&
     inicio.getMonth() === fin.getMonth() &&

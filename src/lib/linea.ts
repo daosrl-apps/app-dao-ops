@@ -10,6 +10,7 @@
  */
 import { prisma } from "@/lib/db";
 import { obtenerTurnos, turnoQueContiene } from "@/lib/turnos";
+import { sincronizarColaPendientesAlTiempoActual } from "@/lib/cola-sync";
 
 export interface LineaOrden {
   id: string;
@@ -129,6 +130,7 @@ const includeFull = {
 };
 
 export async function resolverLineaSnapshot(): Promise<LineaSnapshot> {
+  await sincronizarColaPendientesAlTiempoActual(prisma);
   // Ventana de jornada vigente: si `now` no cae en ninguna, la fábrica está
   // cerrada y no debemos mostrar una OT futura como "actual" (bug TV #10).
   const ahora = new Date();
@@ -214,6 +216,7 @@ export async function resolverLineaSnapshot(): Promise<LineaSnapshot> {
  * horaria del proceso (el contenedor corre con TZ=America/Argentina/Buenos_Aires).
  */
 export async function resolverAgendaDia(): Promise<LineaAgenda> {
+  await sincronizarColaPendientesAlTiempoActual(prisma);
   const ahora = new Date();
   const inicioHoy = new Date(ahora);
   inicioHoy.setHours(0, 0, 0, 0);

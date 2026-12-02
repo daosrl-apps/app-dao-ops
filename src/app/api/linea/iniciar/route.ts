@@ -10,6 +10,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireSessionApi } from "@/lib/auth-guards";
 import { registrarAuditoria } from "@/lib/auditoria";
+import { sincronizarColaPendientesAlTiempoActual } from "@/lib/cola-sync";
 
 export async function POST() {
   const auth = await requireSessionApi();
@@ -22,7 +23,7 @@ export async function POST() {
 
   const pendiente = await prisma.ordenTrabajo.findFirst({
     where: { estado: "PENDIENTE" },
-    orderBy: { inicioProgramado: "asc" },
+    orderBy: [{ inicioProgramado: "asc" }, { numero: "asc" }],
   });
   if (!pendiente) {
     return NextResponse.json({ error: "No hay órdenes pendientes" }, { status: 400 });
@@ -32,6 +33,10 @@ export async function POST() {
     where: { id: pendiente.id },
     data: { estado: "EN_CURSO", inicioReal: new Date() },
   });
+
+  // Reacomodar automáticamente las OTs pendientes que quedaron detrás si esta orden
+  // arrancó tarde respecto de su horario originalmente programado.
+  await sincronizarColaPendientesAlTiempoActual(prisma, { force: true });
 
   await registrarAuditoria(prisma, {
     tipo: "INICIAR",

@@ -9,6 +9,7 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { Trash2, User } from "lucide-react";
+import { formatHora as fmtHoraUtil } from "@/lib/utils";
 
 export interface PausaItem {
   id: string;
@@ -81,5 +82,5 @@ export function PausasListClient({
 }
 
 function formatHora(iso: string) {
-  return new Date(iso).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" });
+  return fmtHoraUtil(iso);
 }

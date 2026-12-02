@@ -1,11 +1,13 @@
 import { prisma } from "@/lib/db";
 import { requireSession } from "@/lib/auth-guards";
+import { sincronizarColaPendientesAlTiempoActual } from "@/lib/cola-sync";
 import { GanttClient, type GanttOT } from "./gantt-client";
 
 export const dynamic = "force-dynamic";
 
 export default async function GanttPage() {
   await requireSession(["SUPERVISOR", "ADMIN", "OPERARIO"]);
+  await sincronizarColaPendientesAlTiempoActual(prisma);
 
   // Ventana de relevancia: SIEMPRE las activas (PENDIENTE/EN_CURSO) más las
   // finalizadas de los últimos 14 días. Sin este filtro, `take` + orderBy asc
