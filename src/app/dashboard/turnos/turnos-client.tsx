@@ -2,9 +2,10 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { Check, Plus, Trash2, Clock, RotateCcw } from "lucide-react";
+import { CalendarOff, Check, Plus, Trash2, Clock, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import type { FeriadoNoLaborable } from "@/lib/turnos";
 
 export interface TurnoView {
   orden: number;
@@ -36,9 +37,11 @@ const OPCIONES_DURACION = Array.from({ length: 48 }, (_, i) => {
 export function TurnosClient({
   initial,
   extenderActivo,
+  feriadosIniciales = [],
 }: {
   initial: TurnoView[];
   extenderActivo: boolean;
+  feriadosIniciales?: FeriadoNoLaborable[];
 }) {
   const router = useRouter();
   const [turnos, setTurnos] = React.useState<TurnoView[]>(
@@ -48,6 +51,66 @@ export function TurnosClient({
   const [msg, setMsg] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [showExtender, setShowExtender] = React.useState(false);
+
+  // Gestión de feriados / días no laborables.
+  const [feriados, setFeriados] = React.useState<FeriadoNoLaborable[]>(feriadosIniciales);
+  const [fechaFeriado, setFechaFeriado] = React.useState(() => hoyLocalYMD());
+  const [motivoFeriado, setMotivoFeriado] = React.useState("");
+  const [guardandoFeriado, setGuardandoFeriado] = React.useState(false);
+  const [msgFeriado, setMsgFeriado] = React.useState<string | null>(null);
+  const [errFeriado, setErrFeriado] = React.useState<string | null>(null);
+
+  const hoyYmd = hoyLocalYMD();
+  const hoyEsFeriado = feriados.some((f) => f.fecha === hoyYmd);
+
+  const marcarFeriado = async (fecha: string, motivo?: string) => {
+    setGuardandoFeriado(true);
+    setMsgFeriado(null);
+    setErrFeriado(null);
+    const res = await fetch("/api/admin/turnos/feriados", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fecha, motivo: motivo?.trim() || undefined }),
+    });
+    setGuardandoFeriado(false);
+    if (res.ok) {
+      const data = await res.json().catch(() => ({}));
+      if (Array.isArray(data.feriados)) setFeriados(data.feriados);
+      setMsgFeriado(`Se marcó ${fmtFechaYMD(fecha)} como feriado / no laborable (0 hs en Métricas).`);
+      setMotivoFeriado("");
+      router.refresh();
+    } else {
+      setErrFeriado("No se pudo guardar el día feriado.");
+    }
+  };
+
+  const quitarFeriado = async (fecha: string) => {
+    setGuardandoFeriado(true);
+    setMsgFeriado(null);
+    setErrFeriado(null);
+    const res = await fetch("/api/admin/turnos/feriados", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fecha }),
+    });
+    setGuardandoFeriado(false);
+    if (res.ok) {
+      const data = await res.json().catch(() => ({}));
+      if (Array.isArray(data.feriados)) setFeriados(data.feriados);
+      setMsgFeriado(`Se quitó ${fmtFechaYMD(fecha)} de días no laborables (vuelve a sumar horas).`);
+      router.refresh();
+    } else {
+      setErrFeriado("No se pudo quitar el día feriado.");
+    }
+  };
+
+  const toggleHoyFeriado = async (checked: boolean) => {
+    if (checked) {
+      await marcarFeriado(hoyYmd, "Feriado");
+    } else {
+      await quitarFeriado(hoyYmd);
+    }
+  };
 
   const actualizar = (idx: number, patch: Partial<TurnoView>) => {
     setTurnos((curr) => curr.map((t, i) => (i === idx ? { ...t, ...patch } : t)));
@@ -315,6 +378,116 @@ export function TurnosClient({
       {msg && <p className="text-emerald-700 font-medium">{msg}</p>}
       {error && <p className="text-red-600 font-medium">{error}</p>}
 
+      {/* Días feriados / planta cerrada */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm mt-6 space-y-4">
+        <div className="flex items-start gap-2.5">
+          <CalendarOff className="h-5 w-5 text-rose-600 shrink-0 mt-0.5" />
+          <div>
+            <h2 className="text-base font-semibold text-slate-800">
+              Días feriados / no laborables
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Marcá los feriados o días en los que la planta no trabaja para que no sumen horas
+              disponibles en Métricas. Si un feriado sí vienen a trabajar, dejalo destildado.
+            </p>
+          </div>
+        </div>
+
+        {/* Tilde rápida para hoy */}
+        <label
+          className={
+            "flex items-center gap-3 rounded-xl border p-3.5 cursor-pointer transition-colors " +
+            (hoyEsFeriado
+              ? "border-rose-300 bg-rose-50"
+              : "border-slate-200 bg-slate-50 hover:bg-slate-100")
+          }
+        >
+          <input
+            type="checkbox"
+            checked={hoyEsFeriado}
+            disabled={guardandoFeriado}
+            onChange={(e) => toggleHoyFeriado(e.target.checked)}
+            className="h-5 w-5 accent-rose-600"
+          />
+          <div>
+            <p className="text-sm font-semibold text-slate-800">
+              Hoy ({fmtFechaYMD(hoyYmd)}) es feriado / no se trabaja
+            </p>
+            <p className="text-xs text-slate-500">
+              {hoyEsFeriado
+                ? "Hoy figura como no laborable (0 hs disponibles en Métricas)."
+                : "Tildá esta casilla si hoy no vienen a trabajar."}
+            </p>
+          </div>
+        </label>
+
+        {/* Cargar cualquier fecha pasada o futura */}
+        <div className="pt-2 border-t border-slate-100">
+          <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">
+            Marcar otra fecha (pasada o futura)
+          </p>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <Input
+              type="date"
+              value={fechaFeriado}
+              onChange={(e) => setFechaFeriado(e.target.value)}
+              className="h-11 sm:w-44"
+            />
+            <Input
+              type="text"
+              value={motivoFeriado}
+              onChange={(e) => setMotivoFeriado(e.target.value)}
+              placeholder="Motivo opcional (ej. Día de la Soberanía)"
+              className="h-11 flex-1"
+              maxLength={80}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              disabled={guardandoFeriado || !fechaFeriado}
+              onClick={() => marcarFeriado(fechaFeriado, motivoFeriado)}
+              className="h-11 shrink-0 border-rose-300 text-rose-700 hover:bg-rose-50"
+            >
+              <Plus className="h-4 w-4 mr-1.5" /> Marcar feriado
+            </Button>
+          </div>
+        </div>
+
+        {msgFeriado && <p className="text-xs font-medium text-emerald-700">{msgFeriado}</p>}
+        {errFeriado && <p className="text-xs font-medium text-red-600">{errFeriado}</p>}
+
+        {feriados.length > 0 && (
+          <div className="pt-2 border-t border-slate-100">
+            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">
+              Feriados cargados ({feriados.length})
+            </p>
+            <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 overflow-hidden">
+              {feriados.map((f) => (
+                <li
+                  key={f.fecha}
+                  className="flex items-center justify-between gap-3 px-3.5 py-2.5 bg-white text-sm"
+                >
+                  <div className="min-w-0">
+                    <span className="font-semibold text-slate-800">{fmtFechaYMD(f.fecha)}</span>
+                    {f.motivo && (
+                      <span className="ml-2 text-xs text-slate-500">— {f.motivo}</span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={guardandoFeriado}
+                    onClick={() => quitarFeriado(f.fecha)}
+                    className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-red-50 hover:text-red-700 hover:border-red-200 shrink-0"
+                  >
+                    Quitar
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+
       {showExtender && (
         <ExtenderDialog
           onClose={() => setShowExtender(false)}
@@ -430,4 +603,13 @@ function endHHMM(h: number, m: number, dur: number): [number, number] {
 }
 function pad(n: number) {
   return n.toString().padStart(2, "0");
+}
+function hoyLocalYMD(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+function fmtFechaYMD(ymd: string): string {
+  const p = ymd.split("-");
+  if (p.length !== 3) return ymd;
+  return `${p[2]}/${p[1]}/${p[0]}`;
 }

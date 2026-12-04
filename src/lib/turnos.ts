@@ -420,3 +420,115 @@ export function proximoTurnoDesde(
   }
   return null;
 }
+
+// =============================================================================
+// Feriados / Días no laborables (no suman horas disponibles en Métricas)
+// =============================================================================
+
+export interface FeriadoNoLaborable {
+  /// Fecha local YYYY-MM-DD (ej. "2026-12-08").
+  fecha: string;
+  /// Motivo o descripción breve opcional.
+  motivo?: string;
+}
+
+const FERIADOS_CONFIG_ID = "feriados";
+const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function parseFeriadosJson(raw: unknown): FeriadoNoLaborable[] {
+  if (!Array.isArray(raw)) return [];
+  const map = new Map<string, FeriadoNoLaborable>();
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const o = item as Record<string, unknown>;
+    if (typeof o.fecha !== "string" || !YMD_RE.test(o.fecha)) continue;
+    const motivo = typeof o.motivo === "string" && o.motivo.trim() !== "" ? o.motivo.trim() : undefined;
+    map.set(o.fecha, { fecha: o.fecha, motivo });
+  }
+  return Array.from(map.values()).sort((a, b) => b.fecha.localeCompare(a.fecha));
+}
+
+/**
+ * Devuelve todos los días marcados como feriado / no laborable, ordenados del
+ * más reciente al más antiguo. Se almacena en ConfiguracionPlanta(id="feriados")
+ * sin requerir migraciones de esquema.
+ */
+export async function obtenerFeriadosNoLaborables(): Promise<FeriadoNoLaborable[]> {
+  const row = await prisma.configuracionPlanta.findUnique({
+    where: { id: FERIADOS_CONFIG_ID },
+    select: { configPrevia: true },
+  });
+  return parseFeriadosJson(row?.configPrevia);
+}
+
+/**
+ * Marca una fecha (YYYY-MM-DD) como feriado / día no laborable.
+ */
+export async function agregarFeriadoNoLaborable(
+  fecha: string,
+  motivo?: string,
+  usuario?: UsuarioAuditoria | null,
+): Promise<FeriadoNoLaborable[]> {
+  if (!YMD_RE.test(fecha)) {
+    throw new Error("Fecha inválida (formato esperado YYYY-MM-DD)");
+  }
+  const actual = await obtenerFeriadosNoLaborables();
+  const motivoLimpio = motivo?.trim() ? motivo.trim().slice(0, 80) : undefined;
+  const sinDuplicado = actual.filter((f) => f.fecha !== fecha);
+  const lista = [{ fecha, motivo: motivoLimpio }, ...sinDuplicado].sort((a, b) =>
+    b.fecha.localeCompare(a.fecha),
+  );
+
+  await prisma.$transaction(async (tx) => {
+    await tx.configuracionPlanta.upsert({
+      where: { id: FERIADOS_CONFIG_ID },
+      update: { configPrevia: lista as unknown as Prisma.InputJsonValue },
+      create: {
+        id: FERIADOS_CONFIG_ID,
+        configPrevia: lista as unknown as Prisma.InputJsonValue,
+      },
+    });
+    await registrarAuditoria(tx, {
+      tipo: "EDITAR",
+      entidad: "Turno",
+      resumen: motivoLimpio
+        ? `Marcó ${fecha} como feriado / no laborable (${motivoLimpio})`
+        : `Marcó ${fecha} como feriado / no laborable`,
+      detalle: { feriadoAgregado: { fecha, motivo: motivoLimpio ?? null } } as unknown as Prisma.InputJsonValue,
+      usuario,
+    });
+  });
+
+  return lista;
+}
+
+/**
+ * Quita una fecha (YYYY-MM-DD) de la lista de feriados / días no laborables.
+ */
+export async function quitarFeriadoNoLaborable(
+  fecha: string,
+  usuario?: UsuarioAuditoria | null,
+): Promise<FeriadoNoLaborable[]> {
+  const actual = await obtenerFeriadosNoLaborables();
+  const lista = actual.filter((f) => f.fecha !== fecha);
+
+  await prisma.$transaction(async (tx) => {
+    await tx.configuracionPlanta.upsert({
+      where: { id: FERIADOS_CONFIG_ID },
+      update: { configPrevia: lista as unknown as Prisma.InputJsonValue },
+      create: {
+        id: FERIADOS_CONFIG_ID,
+        configPrevia: lista as unknown as Prisma.InputJsonValue,
+      },
+    });
+    await registrarAuditoria(tx, {
+      tipo: "EDITAR",
+      entidad: "Turno",
+      resumen: `Quitó ${fecha} de días feriados / no laborables`,
+      detalle: { feriadoQuitado: { fecha } } as unknown as Prisma.InputJsonValue,
+      usuario,
+    });
+  });
+
+  return lista;
+}

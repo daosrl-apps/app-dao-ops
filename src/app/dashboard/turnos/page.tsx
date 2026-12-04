@@ -1,5 +1,9 @@
 import { requireSession } from "@/lib/auth-guards";
-import { obtenerConfiguracionPlanta, obtenerTurnosTodos } from "@/lib/turnos";
+import {
+  obtenerConfiguracionPlanta,
+  obtenerFeriadosNoLaborables,
+  obtenerTurnosTodos,
+} from "@/lib/turnos";
 import { TurnosClient, type TurnoView } from "./turnos-client";
 
 export const dynamic = "force-dynamic";
@@ -7,8 +11,11 @@ export const dynamic = "force-dynamic";
 export default async function TurnosPage() {
   await requireSession(["ADMIN", "SUPERVISOR"]);
 
-  const turnos = await obtenerTurnosTodos();
-  const cfg = await obtenerConfiguracionPlanta();
+  const [turnos, cfg, feriados] = await Promise.all([
+    obtenerTurnosTodos(),
+    obtenerConfiguracionPlanta(),
+    obtenerFeriadosNoLaborables(),
+  ]);
   const items: TurnoView[] = turnos.map((t) => ({
     orden: t.orden,
     nombre: t.nombre,
@@ -26,7 +33,11 @@ export default async function TurnosPage() {
         fábrica y el fin del último, el cierre. Las OTs deben caber dentro de la jornada; si no, el
         sistema te va a ofrecer partirlas.
       </p>
-      <TurnosClient initial={items} extenderActivo={cfg.extenderActivo} />
+      <TurnosClient
+        initial={items}
+        extenderActivo={cfg.extenderActivo}
+        feriadosIniciales={feriados}
+      />
     </section>
   );
 }

@@ -821,6 +821,8 @@ type HorasSortKey =
   | "fecha"
   | "detalleTurnos"
   | "ordenesCount"
+  | "horasNormales"
+  | "horasExtras"
   | "horasDisponibles"
   | "horasCargadas"
   | "horasReales"
@@ -908,7 +910,22 @@ function HorasCapacidadCard({
             {fmtInt(capacidad.disponibles)}{" "}
             <span className="text-sm font-medium text-slate-500">hs</span>
           </p>
-          <p className="text-xs text-slate-500 mt-1 tabular-nums">
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs tabular-nums">
+            <span className="inline-flex items-center rounded-md bg-slate-200/80 px-2 py-0.5 font-semibold text-slate-700">
+              Normales: {fmtInt(capacidad.normales)} hs
+            </span>
+            <span
+              className={
+                "inline-flex items-center rounded-md px-2 py-0.5 font-semibold " +
+                (capacidad.extras > 0
+                  ? "bg-amber-100 text-amber-800"
+                  : "bg-slate-200/60 text-slate-500")
+              }
+            >
+              Extras: {fmtInt(capacidad.extras)} hs
+            </span>
+          </div>
+          <p className="text-xs text-slate-500 mt-1.5 tabular-nums">
             vs período anterior:{" "}
             <span className="font-semibold text-slate-700">
               {fmtSignedInt(deltaDisponibles.delta)} hs
@@ -999,6 +1016,18 @@ function HorasCapacidadCard({
                   onClick={() => toggleSort("ordenesCount")}
                 />
                 <SortableTh
+                  label="Hs normales"
+                  active={sortKey === "horasNormales"}
+                  dir={sortDir}
+                  onClick={() => toggleSort("horasNormales")}
+                />
+                <SortableTh
+                  label="Hs extras"
+                  active={sortKey === "horasExtras"}
+                  dir={sortDir}
+                  onClick={() => toggleSort("horasExtras")}
+                />
+                <SortableTh
                   label="Hs disponibles"
                   active={sortKey === "horasDisponibles"}
                   dir={sortDir}
@@ -1026,15 +1055,39 @@ function HorasCapacidadCard({
             </thead>
             <tbody className="divide-y divide-slate-100 bg-white">
               {diasOrdenados.map((d) => (
-                <tr key={d.fecha} className="hover:bg-slate-50/80">
+                <tr
+                  key={d.fecha}
+                  className={
+                    "hover:bg-slate-50/80 " + (d.esFeriado ? "bg-rose-50/40" : "")
+                  }
+                >
                   <td className="px-3 py-2 text-center whitespace-nowrap font-medium text-slate-800">
                     {d.diaSemana} {fmtFechaYMD(d.fecha)}
                   </td>
-                  <td className="px-3 py-2 text-left text-slate-600">{d.detalleTurnos}</td>
+                  <td className="px-3 py-2 text-left text-slate-600">
+                    {d.esFeriado ? (
+                      <span className="inline-flex items-center rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-semibold text-rose-700">
+                        {d.detalleTurnos}
+                      </span>
+                    ) : (
+                      d.detalleTurnos
+                    )}
+                  </td>
                   <td className="px-3 py-2 text-center tabular-nums text-slate-700">
                     {fmtInt(d.ordenesCount)}
                   </td>
-                  <td className="px-3 py-2 text-center tabular-nums font-medium text-slate-800">
+                  <td className="px-3 py-2 text-center tabular-nums text-slate-700">
+                    {fmtInt(d.horasNormales)} hs
+                  </td>
+                  <td
+                    className={
+                      "px-3 py-2 text-center tabular-nums font-medium " +
+                      (d.horasExtras > 0 ? "text-amber-700" : "text-slate-400")
+                    }
+                  >
+                    {fmtInt(d.horasExtras)} hs
+                  </td>
+                  <td className="px-3 py-2 text-center tabular-nums font-semibold text-slate-900">
                     {fmtInt(d.horasDisponibles)} hs
                   </td>
                   <td className="px-3 py-2 text-center tabular-nums font-semibold text-[#1627b1]">
@@ -1069,6 +1122,12 @@ function HorasCapacidadCard({
                   </td>
                   <td className="px-3 py-2.5 text-center tabular-nums">
                     {fmtInt(totalOrdenesDias)}
+                  </td>
+                  <td className="px-3 py-2.5 text-center tabular-nums">
+                    {fmtInt(capacidad.normales)} hs
+                  </td>
+                  <td className="px-3 py-2.5 text-center tabular-nums text-amber-800">
+                    {fmtInt(capacidad.extras)} hs
                   </td>
                   <td className="px-3 py-2.5 text-center tabular-nums">
                     {fmtInt(capacidad.disponibles)} hs
@@ -1600,6 +1659,10 @@ function compareHorasDia(
       return a.detalleTurnos.localeCompare(b.detalleTurnos, "es");
     case "ordenesCount":
       return a.ordenesCount - b.ordenesCount;
+    case "horasNormales":
+      return a.horasNormales - b.horasNormales;
+    case "horasExtras":
+      return a.horasExtras - b.horasExtras;
     case "horasDisponibles":
       return a.horasDisponibles - b.horasDisponibles;
     case "horasCargadas":

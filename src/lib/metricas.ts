@@ -5,7 +5,7 @@
  * "anterior" del mismo largo. Default: últimos 7 días vs 7 anteriores.
  */
 import { prisma } from "@/lib/db";
-import { TURNOS_DEFAULT } from "@/lib/turnos";
+import { obtenerFeriadosNoLaborables, TURNOS_DEFAULT } from "@/lib/turnos";
 
 export interface Delta {
   actual: number;
@@ -70,7 +70,13 @@ export interface HorasDiaDetalle {
   diaSemana: string;
   /// Resumen legible de turnos configurados ese día (ej. "Mañana 9h + Tarde 9h").
   detalleTurnos: string;
-  /// Horas disponibles según turnos configurados ese día (entero redondeado).
+  /// True si el día fue marcado como feriado / no laborable en Turnos.
+  esFeriado: boolean;
+  /// Horas normales disponibles (hasta 8 hs por turno habilitado, entero redondeado).
+  horasNormales: number;
+  /// Horas extras disponibles (excedente sobre 8 hs por turno habilitado, entero redondeado).
+  horasExtras: number;
+  /// Horas disponibles totales = horasNormales + horasExtras.
   horasDisponibles: number;
   /// Horas cargadas en órdenes no canceladas ese día (entero redondeado).
   horasCargadas: number;
@@ -83,7 +89,11 @@ export interface HorasDiaDetalle {
 }
 
 export interface HorasCapacidad {
-  /// Total de horas de MO disponibles en el período según Turnos (entero redondeado).
+  /// Total de horas normales disponibles en el período (hasta 8 hs por turno).
+  normales: number;
+  /// Total de horas extras disponibles en el período (excedente sobre 8 hs por turno).
+  extras: number;
+  /// Total de horas de MO disponibles en el período = normales + extras.
   disponibles: number;
   /// Total de horas teóricas cargadas en órdenes no canceladas (entero redondeado).
   cargadas: number;
@@ -146,28 +156,35 @@ interface HistorialTurnoEntry {
 export async function calcularMetricas(rango?: Ventana): Promise<MetricasSnapshot> {
   const { actual, anterior } = resolverVentanas(rango ?? ventanaUltimaSemana());
 
-  const [actualData, anteriorData, auditoriasTurnos, turnosActuales] = await Promise.all([
-    cargarVentana(actual.inicio, actual.fin),
-    cargarVentana(anterior.inicio, anterior.fin),
-    prisma.auditoria.findMany({
-      where: {
-        entidad: "Turno",
-        createdAt: { lte: actual.fin },
-      },
-      orderBy: { createdAt: "asc" },
-      select: { createdAt: true, detalle: true },
-    }),
-    prisma.turno.findMany({
-      orderBy: { orden: "asc" },
-      select: {
-        nombre: true,
-        horaInicio: true,
-        minutoInicio: true,
-        duracionMin: true,
-        habilitado: true,
-      },
-    }),
-  ]);
+  const [actualData, anteriorData, auditoriasTurnos, turnosActuales, feriadosLista] =
+    await Promise.all([
+      cargarVentana(actual.inicio, actual.fin),
+      cargarVentana(anterior.inicio, anterior.fin),
+      prisma.auditoria.findMany({
+        where: {
+          entidad: "Turno",
+          createdAt: { lte: actual.fin },
+        },
+        orderBy: { createdAt: "asc" },
+        select: { createdAt: true, detalle: true },
+      }),
+      prisma.turno.findMany({
+        orderBy: { orden: "asc" },
+        select: {
+          nombre: true,
+          horaInicio: true,
+          minutoInicio: true,
+          duracionMin: true,
+          habilitado: true,
+        },
+      }),
+      obtenerFeriadosNoLaborables(),
+    ]);
+
+  const feriadosMap = new Map<string, string | undefined>();
+  for (const f of feriadosLista) {
+    feriadosMap.set(f.fecha, f.motivo);
+  }
 
   const historialTurnos: HistorialTurnoEntry[] = [];
   for (const a of auditoriasTurnos) {
@@ -193,6 +210,7 @@ export async function calcularMetricas(rango?: Ventana): Promise<MetricasSnapsho
     actualData.ordenesResumenDia,
     historialTurnos,
     turnosFallback,
+    feriadosMap,
   );
   const horasCapacidadAnterior = calcularCapacidadVentana(
     anterior.inicio,
@@ -200,6 +218,7 @@ export async function calcularMetricas(rango?: Ventana): Promise<MetricasSnapsho
     anteriorData.ordenesResumenDia,
     historialTurnos,
     turnosFallback,
+    feriadosMap,
   );
 
   // Acumulado por color (piezas y m² juntos — solo PINTURA).
@@ -488,12 +507,15 @@ function fmtDuracionTurno(min: number): string {
   return m === 0 ? `${h}h` : `${h}h ${m}m`;
 }
 
+const MINUTOS_NORMALES_POR_TURNO = 8 * 60; // 8 hs normales por turno; excedente = horas extras.
+
 function calcularCapacidadVentana(
   inicio: Date,
   fin: Date,
   ordenesResumenDia: Map<string, ResumenDiaOrdenes>,
   historialTurnos: HistorialTurnoEntry[],
   turnosFallback: TurnoSnap[],
+  feriadosMap: Map<string, string | undefined>,
 ): HorasCapacidad {
   // Si `fin` cae exactamente a las 00:00:00.000 (borde exclusivo de ventana anterior),
   // retrocedemos 1 ms para no contar un día extra.
@@ -517,6 +539,8 @@ function calcularCapacidadVentana(
     0,
   );
 
+  let totalNormMin = 0;
+  let totalExtMin = 0;
   let totalDispMin = 0;
   let totalCargMin = 0;
   let totalRealMin = 0;
@@ -545,6 +569,7 @@ function calcularCapacidadVentana(
     const ymd = toLocalYMD(cursor);
     const dayOfWeek = cursor.getDay();
     const esFinDeSemana = dayOfWeek === 0 || dayOfWeek === 6;
+    const esFeriado = feriadosMap.has(ymd);
 
     // Buscar la última configuración de turnos registrada hasta el cierre de este día.
     let turnosDia: TurnoSnap[] | null = null;
@@ -567,25 +592,37 @@ function calcularCapacidadVentana(
       ordenesCount: 0,
     };
 
+    let normMinDia = 0;
+    let extMinDia = 0;
     let dispMinDia = 0;
     let detalleTurnos = "";
-    if (esFinDeSemana && stats.ordenesCount === 0 && !editadoEseDia) {
-      dispMinDia = 0;
+    if (esFeriado) {
+      const motivo = feriadosMap.get(ymd);
+      detalleTurnos = motivo ? `Feriado — ${motivo}` : "Feriado (no laborable)";
+    } else if (esFinDeSemana && stats.ordenesCount === 0 && !editadoEseDia) {
       detalleTurnos = "Fin de semana (sin actividad)";
     } else {
       const habilitados = turnosAplicables.filter((t) => t.habilitado);
-      dispMinDia = habilitados.reduce((acc, t) => acc + t.duracionMin, 0);
+      for (const t of habilitados) {
+        normMinDia += Math.min(t.duracionMin, MINUTOS_NORMALES_POR_TURNO);
+        extMinDia += Math.max(0, t.duracionMin - MINUTOS_NORMALES_POR_TURNO);
+      }
+      dispMinDia = normMinDia + extMinDia;
       detalleTurnos =
         habilitados.length > 0
           ? habilitados.map((t) => `${t.nombre} ${fmtDuracionTurno(t.duracionMin)}`).join(" + ")
           : "Sin turnos habilitados";
     }
 
+    totalNormMin += normMinDia;
+    totalExtMin += extMinDia;
     totalDispMin += dispMinDia;
     totalCargMin += stats.cargadasMin;
     totalRealMin += stats.realesMin;
 
-    const hsDisp = Math.round(dispMinDia / 60);
+    const hsNorm = Math.round(normMinDia / 60);
+    const hsExt = Math.round(extMinDia / 60);
+    const hsDisp = hsNorm + hsExt;
     const hsCarg = Math.round(stats.cargadasMin / 60);
     const hsReal = Math.round(stats.realesMin / 60);
     const ocupacionDia =
@@ -595,6 +632,9 @@ function calcularCapacidadVentana(
       fecha: ymd,
       diaSemana: DIAS_SEMANA[dayOfWeek] ?? "",
       detalleTurnos,
+      esFeriado,
+      horasNormales: hsNorm,
+      horasExtras: hsExt,
       horasDisponibles: hsDisp,
       horasCargadas: hsCarg,
       horasReales: hsReal,
@@ -605,13 +645,17 @@ function calcularCapacidadVentana(
     cursor.setDate(cursor.getDate() + 1);
   }
 
-  const disponibles = Math.round(totalDispMin / 60);
+  const normales = Math.round(totalNormMin / 60);
+  const extras = Math.round(totalExtMin / 60);
+  const disponibles = normales + extras;
   const cargadas = Math.round(totalCargMin / 60);
   const reales = Math.round(totalRealMin / 60);
   const libres = disponibles - cargadas;
   const ocupacionPct = totalDispMin > 0 ? Math.round((totalCargMin / totalDispMin) * 100) : 0;
 
   return {
+    normales,
+    extras,
     disponibles,
     cargadas,
     reales,
