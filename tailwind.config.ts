@@ -24,39 +24,34 @@ const config: Config = {
         },
       },
       fontFamily: {
-        // Tipografía global del sitio. Impact es font de sistema en Windows /
-        // macOS / iOS. Para Android (y otros) caemos a Anton (Google Font
-        // cargada en layout.tsx) que es visualmente muy parecida, y de ahí a
-        // otras condensadas como último recurso.
+        // Tipografía global unificada con DAO PLANTA (Inter).
         sans: [
-          "Impact",
-          "Anton",
-          "Haettenschweiler",
-          "Arial Narrow Bold",
-          "Oswald",
-          "system-ui",
-          "sans-serif",
-        ],
-        // Tipografía clara y legible para reportes, métricas y tablas analíticas.
-        ui: [
           "var(--font-inter)",
           "Inter",
+          "-apple-system",
+          "BlinkMacSystemFont",
           "Segoe UI",
           "Roboto",
           "system-ui",
-          "-apple-system",
           "sans-serif",
         ],
-        // Para timers y números: mismo stack que sans (Impact tiene buena
-        // legibilidad en dígitos), pero forzamos tabular-nums via la utility
-        // de Tailwind donde haga falta.
+        ui: [
+          "var(--font-inter)",
+          "Inter",
+          "-apple-system",
+          "BlinkMacSystemFont",
+          "Segoe UI",
+          "Roboto",
+          "system-ui",
+          "sans-serif",
+        ],
+        // Para timers y números: Inter con tabular-nums para alineación prolija.
         mono: [
-          "Impact",
-          "Anton",
-          "Haettenschweiler",
-          "Arial Narrow Bold",
-          "Oswald",
+          "var(--font-inter)",
+          "Inter",
           "ui-monospace",
+          "SFMono-Regular",
+          "Menlo",
           "monospace",
         ],
       },
