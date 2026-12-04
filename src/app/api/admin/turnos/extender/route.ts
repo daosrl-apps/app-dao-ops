@@ -30,7 +30,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
   }
 
-  await aplicarExtension(parsed.data.soloUnaVez);
+  await aplicarExtension(parsed.data.soloUnaVez, {
+    id: auth.claims.sub,
+    name: auth.claims.name,
+  });
   const reprogramadas = await reprogramarColaPendientesPorTurnos(prisma);
   return NextResponse.json({ ok: true, reprogramadas });
 }
@@ -39,7 +42,10 @@ export async function DELETE() {
   const auth = await requireSessionApi(["ADMIN", "SUPERVISOR"]);
   if ("response" in auth) return auth.response;
 
-  await revertirExtension();
+  await revertirExtension({
+    id: auth.claims.sub,
+    name: auth.claims.name,
+  });
   const reprogramadas = await reprogramarColaPendientesPorTurnos(prisma);
   return NextResponse.json({ ok: true, reprogramadas });
 }

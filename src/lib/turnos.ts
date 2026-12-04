@@ -20,7 +20,9 @@
  * y deshabilita Noche. Si se activó "solo una vez", al cambiar el día calendario
  * se restaura la configuración previa (revert perezoso en `obtenerTurnos`).
  */
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { registrarAuditoria, type UsuarioAuditoria } from "@/lib/auditoria";
 
 export interface TurnoSlot {
   /// Hora local de inicio de la ventana (puede abarcar varios turnos fusionados).
@@ -122,7 +124,10 @@ export async function obtenerTurnosTodos(): Promise<TurnoConfig[]> {
  * turnos a la config extendida. `soloUnaVez` controla el revert automático al
  * cambiar el día calendario.
  */
-export async function aplicarExtension(soloUnaVez: boolean): Promise<void> {
+export async function aplicarExtension(
+  soloUnaVez: boolean,
+  usuario?: UsuarioAuditoria | null,
+): Promise<void> {
   const actuales = await prisma.turno.findMany({ orderBy: { orden: "asc" } });
   const snapshot = (actuales.length > 0
     ? actuales.map((t) => ({
@@ -156,18 +161,30 @@ export async function aplicarExtension(soloUnaVez: boolean): Promise<void> {
         configPrevia: snapshot as unknown as object,
       },
     });
+    await registrarAuditoria(tx, {
+      tipo: "EDITAR",
+      entidad: "Turno",
+      resumen: soloUnaVez
+        ? "Extendió turnos a 12 hs (solo hoy)"
+        : "Extendió turnos a 12 hs (permanente)",
+      detalle: { turnos: TURNOS_EXTENDIDOS, soloUnaVez } as unknown as Prisma.InputJsonValue,
+      usuario,
+    });
   });
 }
 
 /**
  * Revierte el modo extendido manualmente, restaurando la config previa.
  */
-export async function revertirExtension(): Promise<void> {
+export async function revertirExtension(usuario?: UsuarioAuditoria | null): Promise<void> {
   const cfg = await obtenerConfiguracionPlanta();
-  await restaurarConfigPrevia(cfg.configPrevia);
+  await restaurarConfigPrevia(cfg.configPrevia, usuario);
 }
 
-async function restaurarConfigPrevia(configPrevia: unknown): Promise<void> {
+async function restaurarConfigPrevia(
+  configPrevia: unknown,
+  usuario?: UsuarioAuditoria | null,
+): Promise<void> {
   const previos = Array.isArray(configPrevia)
     ? (configPrevia as Omit<TurnoConfig, "id">[])
     : TURNOS_DEFAULT;
@@ -189,6 +206,13 @@ async function restaurarConfigPrevia(configPrevia: unknown): Promise<void> {
       where: { id: "default" },
       update: { extenderActivo: false, extenderSoloUnaVez: false, extenderFecha: null, configPrevia: undefined },
       create: { id: "default" },
+    });
+    await registrarAuditoria(tx, {
+      tipo: "EDITAR",
+      entidad: "Turno",
+      resumen: "Restauró configuración previa de turnos",
+      detalle: { turnos: previos } as unknown as Prisma.InputJsonValue,
+      usuario,
     });
   });
 }
