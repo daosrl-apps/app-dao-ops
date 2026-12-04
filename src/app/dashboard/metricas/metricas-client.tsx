@@ -273,9 +273,11 @@ export function MetricasClient({
             : null;
 
   return (
-    <section className="mx-auto w-full max-w-6xl p-6">
-      <h1 className="text-3xl font-bold text-slate-800 mb-1">Métricas</h1>
-      <p className="text-slate-600 mb-4">
+    <section className="font-ui mx-auto w-full max-w-6xl p-4 sm:p-6">
+      <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-800 mb-1">
+        Métricas
+      </h1>
+      <p className="text-sm text-slate-600 mb-4 leading-relaxed">
         Período actual: {fmtFecha(data.ventana.actual.inicio)} → {fmtFecha(data.ventana.actual.fin)}{" "}
         · comparado contra: {fmtFecha(data.ventana.anterior.inicio)} →{" "}
         {fmtFecha(data.ventana.anterior.fin)}.
@@ -373,10 +375,10 @@ export function MetricasClient({
       />
 
       {/* Última tabla: Detalle de Órdenes de Trabajo Finalizadas */}
-      <div className="rounded-2xl bg-white shadow-sm border border-slate-200 p-5">
+      <div className="rounded-2xl bg-white shadow-sm border border-slate-200 p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
           <div>
-            <h2 className="text-lg font-bold text-slate-800">
+            <h2 className="text-base sm:text-lg font-semibold tracking-tight text-slate-800 leading-snug">
               Detalle de Órdenes de Trabajo Finalizadas
             </h2>
             <p className="text-xs text-slate-500">
@@ -782,15 +784,17 @@ function MetricaCard({
   const bajaColor = invertir ? "text-emerald-700" : "text-red-700";
 
   return (
-    <div className="rounded-2xl bg-white shadow-sm border border-slate-200 p-5">
-      <p className="text-sm uppercase tracking-wide text-slate-500">{label}</p>
-      <p className="text-4xl font-bold text-slate-800 mt-1 tabular-nums">
+    <div className="rounded-2xl bg-white shadow-sm border border-slate-200 p-4 sm:p-5">
+      <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 leading-snug">
+        {label}
+      </p>
+      <p className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-800 mt-1.5 tabular-nums">
         {fmtInt(delta.actual)}
-        {sufijo ? <span className="text-xl font-semibold text-slate-500 ml-1">{sufijo}</span> : null}
+        {sufijo ? <span className="text-lg font-medium text-slate-500 ml-1">{sufijo}</span> : null}
       </p>
       <p
         className={
-          "mt-1 text-sm flex items-center gap-1 tabular-nums " +
+          "mt-1.5 text-sm font-medium flex items-center gap-1 tabular-nums " +
           (sube ? subeColor : baja ? bajaColor : "text-slate-500")
         }
       >
@@ -863,15 +867,15 @@ function HorasCapacidadCard({
         : "bg-[#1627b1]";
 
   return (
-    <div className="rounded-2xl bg-white shadow-sm border border-slate-200 p-5 mb-6">
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-        <div className="flex items-center gap-2">
-          <Clock className="h-5 w-5 text-[#1627b1]" />
-          <div>
-            <h2 className="text-base font-bold text-slate-800 uppercase tracking-wide">
-              Horas Disponibles de MO (Turnos) vs. Horas Cargadas en Órdenes
+    <div className="rounded-2xl bg-white shadow-sm border border-slate-200 p-4 sm:p-5 mb-6">
+      <div className="flex flex-wrap items-start sm:items-center justify-between gap-3 mb-4">
+        <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+          <Clock className="h-5 w-5 text-[#1627b1] shrink-0 mt-0.5 sm:mt-0" />
+          <div className="min-w-0">
+            <h2 className="text-sm sm:text-base font-semibold tracking-wide text-slate-800 uppercase leading-snug">
+              Horas disponibles de MO (Turnos) vs. Horas cargadas en órdenes
             </h2>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-slate-500 mt-0.5">
               Calculado día por día según los turnos configurados en el menú Turnos.
             </p>
           </div>
@@ -879,7 +883,7 @@ function HorasCapacidadCard({
         <button
           type="button"
           onClick={() => setMostrarDetalle((v) => !v)}
-          className="h-9 px-3.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 hover:bg-slate-50"
+          className="h-9 px-3.5 rounded-xl border border-slate-300 bg-white text-xs font-medium text-slate-700 inline-flex items-center gap-1.5 hover:bg-slate-50 shrink-0"
         >
           {mostrarDetalle ? (
             <>
@@ -897,12 +901,12 @@ function HorasCapacidadCard({
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
         <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
-          <p className="text-xs uppercase font-semibold text-slate-500">
+          <p className="text-xs uppercase font-semibold tracking-wider text-slate-500 leading-snug">
             Hs disponibles (Turnos)
           </p>
-          <p className="text-3xl font-bold text-slate-800 mt-1 tabular-nums">
+          <p className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-800 mt-1.5 tabular-nums">
             {fmtInt(capacidad.disponibles)}{" "}
-            <span className="text-base font-semibold text-slate-500">hs</span>
+            <span className="text-sm font-medium text-slate-500">hs</span>
           </p>
           <p className="text-xs text-slate-500 mt-1 tabular-nums">
             vs período anterior:{" "}
@@ -913,12 +917,12 @@ function HorasCapacidadCard({
         </div>
 
         <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
-          <p className="text-xs uppercase font-semibold text-slate-500">
+          <p className="text-xs uppercase font-semibold tracking-wider text-slate-500 leading-snug">
             Hs cargadas en órdenes
           </p>
-          <p className="text-3xl font-bold text-[#1627b1] mt-1 tabular-nums">
+          <p className="text-2xl sm:text-3xl font-bold tracking-tight text-[#1627b1] mt-1.5 tabular-nums">
             {fmtInt(capacidad.cargadas)}{" "}
-            <span className="text-base font-semibold text-slate-500">hs</span>
+            <span className="text-sm font-medium text-slate-500">hs</span>
           </p>
           <p className="text-xs text-slate-500 mt-1 tabular-nums">
             vs período anterior:{" "}
@@ -929,10 +933,12 @@ function HorasCapacidadCard({
         </div>
 
         <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
-          <p className="text-xs uppercase font-semibold text-slate-500">Ocupación de planta</p>
+          <p className="text-xs uppercase font-semibold tracking-wider text-slate-500 leading-snug">
+            Ocupación de planta
+          </p>
           <p
             className={
-              "text-3xl font-bold mt-1 tabular-nums " +
+              "text-2xl sm:text-3xl font-bold tracking-tight mt-1.5 tabular-nums " +
               (capacidad.ocupacionPct > 100
                 ? "text-red-700"
                 : capacidad.ocupacionPct >= 80
@@ -948,16 +954,16 @@ function HorasCapacidadCard({
         </div>
 
         <div className="rounded-xl bg-slate-50 border border-slate-200 p-4">
-          <p className="text-xs uppercase font-semibold text-slate-500">
+          <p className="text-xs uppercase font-semibold tracking-wider text-slate-500 leading-snug">
             Hs reales / Saldo libre
           </p>
-          <p className="text-3xl font-bold text-slate-800 mt-1 tabular-nums">
+          <p className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-800 mt-1.5 tabular-nums">
             {fmtInt(capacidad.reales)}{" "}
-            <span className="text-base font-semibold text-slate-500">hs reales</span>
+            <span className="text-sm font-medium text-slate-500">hs reales</span>
           </p>
           <p
             className={
-              "text-xs font-semibold mt-1 tabular-nums " +
+              "text-xs font-medium mt-1 tabular-nums " +
               (capacidad.libres < 0 ? "text-red-700" : "text-emerald-700")
             }
           >
@@ -1133,18 +1139,20 @@ function PieChartCard({
   });
 
   return (
-    <div className="rounded-2xl bg-white shadow-sm border border-slate-200 p-5 flex flex-col">
-      <div className="flex items-center justify-between gap-2 mb-3">
-        <p className="text-sm uppercase tracking-wide text-slate-500 font-semibold">{title}</p>
-        <span className="text-xs font-semibold text-slate-600 bg-slate-100 rounded-full px-2.5 py-0.5 tabular-nums">
+    <div className="rounded-2xl bg-white shadow-sm border border-slate-200 p-4 sm:p-5 flex flex-col">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <p className="text-xs sm:text-sm uppercase tracking-wider text-slate-500 font-semibold leading-snug">
+          {title}
+        </p>
+        <span className="text-xs font-medium text-slate-600 bg-slate-100 rounded-full px-2.5 py-0.5 tabular-nums">
           {modo === "piezas"
             ? `Total: ${fmtInt(totalPzs)} pzs · ${fmtInt(totalM2)} m²`
             : `Total: ${fmtInt(totalM2)} m² · ${fmtInt(totalPzs)} pzs`}
         </span>
       </div>
 
-      <div className="flex flex-col sm:flex-row items-center gap-5 flex-1">
-        <svg viewBox="0 0 200 200" className="h-44 w-44 shrink-0">
+      <div className="flex flex-col sm:flex-row items-center gap-4 sm:gap-5 flex-1">
+        <svg viewBox="0 0 200 200" className="h-36 w-36 sm:h-44 sm:w-44 shrink-0">
           {slices.length === 1 ? (
             <circle cx={cx} cy={cy} r={R} fill={slices[0].hex} stroke="white" strokeWidth="1.5" />
           ) : (
@@ -1296,13 +1304,13 @@ function ClientesCard({
   };
 
   return (
-    <div className="rounded-2xl bg-white shadow-sm border border-slate-200 p-5 mb-6">
+    <div className="rounded-2xl bg-white shadow-sm border border-slate-200 p-4 sm:p-5 mb-6">
       <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
         <div>
-          <h2 className="text-base font-bold text-slate-800 uppercase tracking-wide">
+          <h2 className="text-sm sm:text-base font-semibold tracking-wider text-slate-800 uppercase leading-snug">
             Producción por Cliente (Piezas, m² y Colores)
           </h2>
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-slate-500 mt-0.5">
             Hacé clic en un cliente para ver el detalle de piezas y m² pintados de cada color.
           </p>
         </div>
@@ -1310,7 +1318,7 @@ function ClientesCard({
           <button
             type="button"
             onClick={toggleTodos}
-            className="h-9 px-3.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            className="h-9 px-3.5 rounded-xl border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50"
           >
             {todosExpandidos ? "Contraer todos" : "Expandir todos"}
           </button>

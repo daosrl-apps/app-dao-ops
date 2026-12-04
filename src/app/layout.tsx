@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Anton } from "next/font/google";
+import { Anton, Inter } from "next/font/google";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -39,9 +39,16 @@ const anton = Anton({
   variable: "--font-anton",
 });
 
+const inter = Inter({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  display: "swap",
+  variable: "--font-inter",
+});
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="es" className={anton.variable}>
+    <html lang="es" className={`${anton.variable} ${inter.variable}`}>
       <head>
         <script
           dangerouslySetInnerHTML={{

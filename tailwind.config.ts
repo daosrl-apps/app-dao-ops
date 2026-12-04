@@ -37,6 +37,16 @@ const config: Config = {
           "system-ui",
           "sans-serif",
         ],
+        // Tipografía clara y legible para reportes, métricas y tablas analíticas.
+        ui: [
+          "var(--font-inter)",
+          "Inter",
+          "Segoe UI",
+          "Roboto",
+          "system-ui",
+          "-apple-system",
+          "sans-serif",
+        ],
         // Para timers y números: mismo stack que sans (Impact tiene buena
         // legibilidad en dígitos), pero forzamos tabular-nums via la utility
         // de Tailwind donde haga falta.
